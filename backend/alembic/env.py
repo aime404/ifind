@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, pool
 # Add the backend directory to the path so we can import app modules
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from app.config import settings  # noqa: E402
 from app.models import Base  # noqa: E402
 
 # Alembic Config object
@@ -28,10 +29,7 @@ def get_url() -> str:
 
     Falls back to DATABASE_URL if DATABASE_URL_DIRECT is not set.
     """
-    url = os.environ.get("DATABASE_URL_DIRECT") or os.environ.get("DATABASE_URL", "")
-    # Convert async driver to sync for Alembic
-    # psycopg v3 sync driver works with plain postgresql+psycopg://
-    return url
+    return settings.DATABASE_URL_DIRECT or settings.DATABASE_URL
 
 
 def run_migrations_offline() -> None:

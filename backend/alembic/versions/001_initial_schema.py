@@ -21,7 +21,7 @@ def upgrade() -> None:
     # --- users ---
     op.create_table(
         "users",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
+        sa.Column("id", UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("email", sa.String(255), nullable=False),
         sa.Column("password_hash", sa.String(255), nullable=False),
         sa.Column("full_name", sa.String(150), nullable=False),
@@ -47,7 +47,7 @@ def upgrade() -> None:
     # --- reports ---
     op.create_table(
         "reports",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
+        sa.Column("id", UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("user_id", UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("type", sa.String(10), nullable=False),
         sa.Column("name", sa.String(200), nullable=False),
@@ -68,7 +68,7 @@ def upgrade() -> None:
     # --- matches ---
     op.create_table(
         "matches",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
+        sa.Column("id", UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("lost_report_id", UUID(as_uuid=True), sa.ForeignKey("reports.id"), nullable=False),
         sa.Column("found_report_id", UUID(as_uuid=True), sa.ForeignKey("reports.id"), nullable=False),
         sa.Column("score", sa.Float, nullable=False),
@@ -84,7 +84,7 @@ def upgrade() -> None:
     # --- notifications ---
     op.create_table(
         "notifications",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
+        sa.Column("id", UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("user_id", UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("type", sa.String(50), nullable=False),
         sa.Column("title_key", sa.String(100), nullable=False),
@@ -99,7 +99,7 @@ def upgrade() -> None:
     # --- conversations ---
     op.create_table(
         "conversations",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
+        sa.Column("id", UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("match_id", UUID(as_uuid=True), sa.ForeignKey("matches.id"), nullable=False, unique=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
@@ -108,7 +108,7 @@ def upgrade() -> None:
     # --- messages ---
     op.create_table(
         "messages",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
+        sa.Column("id", UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("conversation_id", UUID(as_uuid=True), sa.ForeignKey("conversations.id"), nullable=False),
         sa.Column("sender_id", UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("body", sa.Text, nullable=False),
@@ -121,7 +121,7 @@ def upgrade() -> None:
     # --- email_change_requests ---
     op.create_table(
         "email_change_requests",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
+        sa.Column("id", UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("user_id", UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("new_email", sa.String(255), nullable=False),
         sa.Column("code_hash", sa.String(255), nullable=False),
@@ -135,7 +135,7 @@ def upgrade() -> None:
     # --- password_reset_tokens ---
     op.create_table(
         "password_reset_tokens",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
+        sa.Column("id", UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("user_id", UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("code_hash", sa.String(255), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
@@ -148,7 +148,7 @@ def upgrade() -> None:
     # --- audit_logs ---
     op.create_table(
         "audit_logs",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
+        sa.Column("id", UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("actor_id", UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=True),
         sa.Column("action", sa.String(100), nullable=False),
         sa.Column("entity_type", sa.String(50), nullable=False),

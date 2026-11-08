@@ -1,7 +1,13 @@
 """iFind — Campus Lost & Found System."""
 
+import asyncio
 import logging
+import sys
 from contextlib import asynccontextmanager
+
+# On Windows, psycopg async requires SelectorEventLoop instead of ProactorEventLoop
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
