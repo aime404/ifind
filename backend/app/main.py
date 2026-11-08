@@ -16,6 +16,7 @@ from slowapi.errors import RateLimitExceeded
 
 from app.config import settings
 from app.database import async_session_factory
+from app.limiter import limiter
 from app.routers import account, auth, reports
 from app.services.auth import seed_admin
 
@@ -61,7 +62,7 @@ app.add_middleware(
 )
 
 # Rate limiting
-app.state.limiter = auth.limiter
+app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Routers

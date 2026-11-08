@@ -18,13 +18,13 @@ from app.models.match import Match, MatchStatus
 from app.models.notification import Notification
 from app.models.password_reset_token import PasswordResetToken
 from app.models.report import ModerationState, Report, ReportStatus, ReportType
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.user import (
     ActivitySummaryResponse,
     ProfileUpdateRequest,
     SettingsUpdateRequest,
 )
-from app.security import hash_password, verify_password
+from app.security import create_access_token, hash_password, verify_password
 from app.services.audit import write_audit_log
 from app.services.cloudinary import delete_image, upload_image, validate_image_file
 from app.services.email import (
@@ -212,8 +212,8 @@ async def change_password(
     user: User,
     current_password: str,
     new_password: str,
-) -> None:
-    """Change authenticated user password and increment token_version to invalidate existing JWTs."""
+) -> str:
+    """Change authenticated user password, increment token_version, and return fresh access token."""
     if not verify_password(current_password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -239,6 +239,10 @@ async def change_password(
         after={"token_version": user.token_version},
     )
     await db.commit()
+    await db.refresh(user)
+
+    # Return fresh token for current session so user remains logged in
+    return create_access_token(user.id, user.role, user.token_version)
 
 
 async def request_email_change(
@@ -248,7 +252,10 @@ async def request_email_change(
     new_email: str,
     background_tasks: BackgroundTasks,
 ) -> None:
-    """Initiate an email change request with a 6-digit verification code."""
+    """Initiate an email change request with a 6-digit verification code.
+
+    Invalidates any earlier unused email-change requests for this user.
+    """
     clean_new_email = new_email.strip().lower()
 
     if clean_new_email == user.email.lower():
@@ -269,6 +276,16 @@ async def request_email_change(
             status_code=status.HTTP_409_CONFLICT,
             detail="EMAIL_ALREADY_EXISTS",
         )
+
+    # Invalidate any earlier unused email-change requests for this user
+    await db.execute(
+        update(EmailChangeRequest)
+        .where(
+            EmailChangeRequest.user_id == user.id,
+            EmailChangeRequest.used_at.is_(None),
+        )
+        .values(used_at=datetime.now(timezone.utc))
+    )
 
     code = generate_6digit_code()
     code_hash = hash_password(code)
@@ -313,8 +330,8 @@ async def confirm_email_change(
     *,
     user: User,
     code: str,
-) -> User:
-    """Verify 6-digit code, switch email, mark verified, and increment token_version."""
+) -> tuple[User, str]:
+    """Verify 6-digit code, re-check email uniqueness, switch email, and return updated user with fresh token."""
     stmt = (
         select(EmailChangeRequest)
         .where(
@@ -353,6 +370,19 @@ async def confirm_email_change(
             detail="INVALID_VERIFICATION_CODE",
         )
 
+    # Re-check uniqueness of target email at confirmation time
+    conflict_stmt = select(User).where(
+        func.lower(User.email) == req.new_email.lower(),
+        User.is_active.is_(True),
+        User.id != user.id,
+    )
+    conflict = (await db.execute(conflict_stmt)).scalar_one_or_none()
+    if conflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="EMAIL_ALREADY_EXISTS",
+        )
+
     # Valid code: update user email and mark request used
     req.used_at = now
     before_state = _user_to_dict(user)
@@ -372,7 +402,10 @@ async def confirm_email_change(
     )
     await db.commit()
     await db.refresh(user)
-    return user
+
+    # Return fresh token for current session
+    new_token = create_access_token(user.id, user.role, user.token_version)
+    return user, new_token
 
 
 async def request_password_reset(
@@ -381,7 +414,10 @@ async def request_password_reset(
     email: str,
     background_tasks: BackgroundTasks,
 ) -> None:
-    """Create 6-digit reset code for user if active and dispatch email."""
+    """Create 6-digit reset code for user if active and dispatch email.
+
+    Invalidates any earlier unused reset tokens for this user.
+    """
     clean_email = email.strip().lower()
     stmt = select(User).where(
         func.lower(User.email) == clean_email,
@@ -390,6 +426,16 @@ async def request_password_reset(
     user = (await db.execute(stmt)).scalar_one_or_none()
 
     if user:
+        # Invalidate any earlier unused reset tokens for this user
+        await db.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+            .values(used_at=datetime.now(timezone.utc))
+        )
+
         code = generate_6digit_code()
         code_hash = hash_password(code)
         expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
@@ -581,7 +627,29 @@ async def delete_account(
     user: User,
     reason: str | None = None,
 ) -> None:
-    """Anonymize user, clean avatar, hide reports, reject pending matches, and mark deleted."""
+    """Anonymize user, clean avatar, hide reports, reject pending matches, and mark deleted.
+
+    Admins cannot delete their own account and the last active admin can never be deleted.
+    """
+    if user.role == UserRole.ADMIN.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="ADMINS_CANNOT_DELETE_OWN_ACCOUNT",
+        )
+
+    # Check if user is an admin to protect the last remaining admin
+    admin_count_stmt = select(func.count()).where(
+        User.role == UserRole.ADMIN.value,
+        User.is_active.is_(True),
+        User.deleted_at.is_(None),
+    )
+    count = (await db.execute(admin_count_stmt)).scalar() or 0
+    if user.role == UserRole.ADMIN.value and count <= 1:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CANNOT_REMOVE_LAST_ADMIN",
+        )
+
     before_state = _user_to_dict(user)
 
     # 1. Clean Cloudinary avatar

@@ -51,6 +51,13 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+class PasswordChangeResponse(BaseModel):
+    """Response returned upon password change including fresh session token."""
+    detail: str = "PASSWORD_CHANGED"
+    access_token: str
+    token_type: str = "bearer"
+
+
 class EmailChangeRequestCreate(BaseModel):
     """Request a change of email address."""
     new_email: EmailStr
@@ -59,6 +66,12 @@ class EmailChangeRequestCreate(BaseModel):
 class EmailChangeConfirmRequest(BaseModel):
     """Confirm new email address using 6-digit verification code."""
     code: str = Field(min_length=6, max_length=6)
+
+
+class EmailChangeConfirmResponse(UserProfileResponse):
+    """Response returned upon email confirmation including fresh session token."""
+    access_token: str
+    token_type: str = "bearer"
 
 
 class ActivitySummaryResponse(BaseModel):

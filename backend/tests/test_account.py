@@ -210,7 +210,7 @@ async def test_update_settings_partial(client: AsyncClient, user_token: str):
 async def test_change_password_success(
     client: AsyncClient, test_user: User, user_token: str, db_session: AsyncSession
 ):
-    """POST /api/account/change-password updates password and increments token_version."""
+    """POST /api/account/change-password updates password, invalidates old token, and returns fresh token."""
     old_tv = test_user.token_version
     resp = await client.post(
         "/api/account/change-password",
@@ -218,19 +218,29 @@ async def test_change_password_success(
         headers={"Authorization": f"Bearer {user_token}"},
     )
     assert resp.status_code == 200
-    assert resp.json()["detail"] == "PASSWORD_CHANGED"
+    data = resp.json()
+    assert data["detail"] == "PASSWORD_CHANGED"
+    assert "access_token" in data
+    fresh_token = data["access_token"]
 
     # Reload user
     await db_session.refresh(test_user)
     assert test_user.token_version == old_tv + 1
     assert verify_password("NewSecurePass456", test_user.password_hash)
 
-    # Old token should be rejected due to token_version mismatch
-    me_resp = await client.get(
+    # Old token should be rejected due to token_version mismatch (invalidates other sessions)
+    me_resp_old = await client.get(
         "/api/auth/me",
         headers={"Authorization": f"Bearer {user_token}"},
     )
-    assert me_resp.status_code == 401
+    assert me_resp_old.status_code == 401
+
+    # Fresh token for current session works immediately
+    me_resp_new = await client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {fresh_token}"},
+    )
+    assert me_resp_new.status_code == 200
 
 
 @pytest.mark.asyncio
@@ -401,7 +411,7 @@ async def test_confirm_email_change_too_many_attempts(
 async def test_confirm_email_change_valid_code(
     client: AsyncClient, test_user: User, user_token: str, db_session: AsyncSession
 ):
-    """Valid code confirms email change, flips email_verified, and increments token_version."""
+    """Valid code confirms email change, increments token_version, and returns fresh session token."""
     code = "789012"
     ecr = EmailChangeRequest(
         user_id=test_user.id,
@@ -423,9 +433,151 @@ async def test_confirm_email_change_valid_code(
     data = resp.json()
     assert data["email"] == "confirmed@campus.edu"
     assert data["email_verified"] is True
+    assert "access_token" in data
+    fresh_token = data["access_token"]
 
     await db_session.refresh(test_user)
     assert test_user.token_version == old_tv + 1
+
+    # Old token is rejected
+    old_check = await client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert old_check.status_code == 401
+
+    # Fresh session token works
+    new_check = await client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {fresh_token}"},
+    )
+    assert new_check.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_request_new_email_change_invalidates_earlier_code(
+    client: AsyncClient, test_user: User, user_token: str, db_session: AsyncSession
+):
+    """Requesting a new email change code invalidates previously issued unused codes."""
+    code1 = "111111"
+    code2 = "222222"
+
+    # Insert code 1
+    ecr1 = EmailChangeRequest(
+        user_id=test_user.id,
+        new_email="target1@campus.edu",
+        code_hash=hash_password(code1),
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+        attempts=0,
+    )
+    db_session.add(ecr1)
+    await db_session.commit()
+
+    # Request a second email change via endpoint
+    req_resp = await client.post(
+        "/api/account/change-email",
+        json={"new_email": "target2@campus.edu"},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert req_resp.status_code == 200
+
+    # Old code 1 is now invalidated (marked used/expired)
+    confirm_old = await client.post(
+        "/api/account/confirm-email-change",
+        json={"code": code1},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert confirm_old.status_code == 400
+    assert confirm_old.json()["detail"] == "INVALID_VERIFICATION_CODE"
+
+
+@pytest.mark.asyncio
+async def test_request_new_reset_code_invalidates_earlier_code(
+    client: AsyncClient, test_user: User, db_session: AsyncSession
+):
+    """Requesting a new password reset code invalidates any earlier unused reset codes."""
+    code1 = "333333"
+    prt1 = PasswordResetToken(
+        user_id=test_user.id,
+        code_hash=hash_password(code1),
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+        attempts=0,
+    )
+    db_session.add(prt1)
+    await db_session.commit()
+
+    # Request second password reset via endpoint
+    forgot_resp = await client.post(
+        "/api/auth/forgot-password",
+        json={"email": test_user.email},
+    )
+    assert forgot_resp.status_code == 200
+
+    # Trying to reset with code 1 fails because code 1 was marked used
+    reset_old = await client.post(
+        "/api/auth/reset-password",
+        json={
+            "email": test_user.email,
+            "code": code1,
+            "new_password": "AnotherNewPass123",
+        },
+    )
+    assert reset_old.status_code == 400
+    assert reset_old.json()["detail"] == "INVALID_VERIFICATION_CODE"
+
+
+@pytest.mark.asyncio
+async def test_confirm_email_change_rechecks_uniqueness_at_confirmation(
+    client: AsyncClient, test_user: User, user_token: str, db_session: AsyncSession
+):
+    """If another user claims the new email before confirmation, confirm fails with 409."""
+    target_email = "contested@campus.edu"
+    code = "555555"
+
+    ecr = EmailChangeRequest(
+        user_id=test_user.id,
+        new_email=target_email,
+        code_hash=hash_password(code),
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+        attempts=0,
+    )
+    db_session.add(ecr)
+    await db_session.commit()
+
+    # Another user registers with target_email concurrently
+    rival = User(
+        id=uuid4(),
+        email=target_email,
+        password_hash=hash_password("RivalPass123"),
+        full_name="Rival User",
+        role=UserRole.USER.value,
+        is_active=True,
+    )
+    db_session.add(rival)
+    await db_session.commit()
+
+    # User attempts to confirm
+    resp = await client.post(
+        "/api/account/confirm-email-change",
+        json={"code": code},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "EMAIL_ALREADY_EXISTS"
+
+
+@pytest.mark.asyncio
+async def test_admin_cannot_delete_own_account(
+    client: AsyncClient, admin_token: str
+):
+    """Admins cannot delete their own account."""
+    resp = await client.post(
+        "/api/account/delete",
+        json={"reason": "Admin resignation"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "ADMINS_CANNOT_DELETE_OWN_ACCOUNT"
 
 
 # ─── Forgot / Reset Password ────────────────────────────────────────────────

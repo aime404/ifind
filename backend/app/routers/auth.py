@@ -1,12 +1,11 @@
 """Auth router — register, login, forgot/reset password."""
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.dependencies import get_current_user
+from app.limiter import limiter
 from app.models.user import User
 from app.schemas.auth import (
     ForgotPasswordRequest,
@@ -21,8 +20,6 @@ from app.services.account import request_password_reset, reset_password_with_cod
 from app.services.auth import authenticate_user, register_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-limiter = Limiter(key_func=get_remote_address)
 
 
 @router.post(

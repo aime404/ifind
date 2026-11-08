@@ -87,6 +87,7 @@ os.environ["ADMIN_EMAIL"] = ""
 os.environ["ADMIN_PASSWORD"] = ""
 
 from app.database import get_db  # noqa: E402
+from app.limiter import limiter  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Base  # noqa: E402
 from app.models.user import User, UserRole  # noqa: E402
@@ -94,6 +95,15 @@ from app.security import create_access_token, hash_password, pwd_context  # noqa
 
 # Fast hashing for tests (rounds=4 takes <2ms instead of 250ms)
 pwd_context.update(bcrypt__default_rounds=4)
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    """Reset rate limiter storage before each test."""
+    try:
+        limiter.reset()
+    except Exception:
+        pass
 
 
 @pytest.fixture(autouse=True)

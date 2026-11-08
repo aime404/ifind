@@ -1,10 +1,11 @@
 """Account router — profile, avatar, settings, password, email change, activity, and deletion."""
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.dependencies import get_current_user
+from app.limiter import limiter
 from app.models.user import User
 from app.schemas.auth import MessageResponse
 from app.schemas.user import (
@@ -12,7 +13,9 @@ from app.schemas.user import (
     ChangePasswordRequest,
     DeleteAccountRequest,
     EmailChangeConfirmRequest,
+    EmailChangeConfirmResponse,
     EmailChangeRequestCreate,
+    PasswordChangeResponse,
     ProfileUpdateRequest,
     SettingsUpdateRequest,
     UserProfileResponse,
@@ -107,22 +110,22 @@ async def update_settings_endpoint(
 
 @router.post(
     "/change-password",
-    response_model=MessageResponse,
-    summary="Change password (requires current password)",
+    response_model=PasswordChangeResponse,
+    summary="Change password (requires current password; returns fresh session token)",
 )
 async def change_password_endpoint(
     body: ChangePasswordRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Change password and invalidate all existing tokens."""
-    await change_password(
+    """Change password, invalidate other sessions, and return a fresh token for the current session."""
+    new_token = await change_password(
         db,
         user=current_user,
         current_password=body.current_password,
         new_password=body.new_password,
     )
-    return MessageResponse(detail="PASSWORD_CHANGED")
+    return PasswordChangeResponse(detail="PASSWORD_CHANGED", access_token=new_token)
 
 
 # ─── Email Change ────────────────────────────────────────────────────────────
@@ -150,14 +153,20 @@ async def request_email_change_endpoint(
 
 @router.post(
     "/confirm-email-change",
-    response_model=UserProfileResponse,
-    summary="Confirm email change with 6-digit verification code",
+    response_model=EmailChangeConfirmResponse,
+    summary="Confirm email change with 6-digit verification code (returns fresh session token)",
 )
+@limiter.limit("5/minute")
 async def confirm_email_change_endpoint(
+    request: Request,
     body: EmailChangeConfirmRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    """Verify code, switch email address, and return fresh token for current session."""
+    user, new_token = await confirm_email_change(db, user=current_user, code=body.code)
+    user_dict = UserProfileResponse.model_validate(user).model_dump()
+    return EmailChangeConfirmResponse(**user_dict, access_token=new_token)
     """Verify code, switch email address, and invalidate existing tokens."""
     return await confirm_email_change(db, user=current_user, code=body.code)
 
