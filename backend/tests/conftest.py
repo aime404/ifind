@@ -116,7 +116,40 @@ def mock_cloudinary(monkeypatch):
     monkeypatch.setattr("app.services.cloudinary.delete_image", fake_delete_image)
     monkeypatch.setattr("app.services.report.upload_image", fake_upload_image)
     monkeypatch.setattr("app.services.report.delete_image", fake_delete_image)
+    monkeypatch.setattr("app.services.account.upload_image", fake_upload_image)
+    monkeypatch.setattr("app.services.account.delete_image", fake_delete_image)
     return uploaded_files
+
+
+@pytest.fixture(autouse=True)
+def mock_email_service(monkeypatch):
+    """Mock email service so tests never send real emails."""
+    sent_emails: list[dict] = []
+
+    async def fake_send_email(to_email, subject, body_text, body_html=None):
+        sent_emails.append({"to": to_email, "subject": subject, "body": body_text})
+        return True
+
+    async def fake_send_password_reset(to_email, code, lang="en"):
+        sent_emails.append({"to": to_email, "type": "password_reset", "code": code})
+        return True
+
+    async def fake_send_email_change_verify(to_email, code, lang="en"):
+        sent_emails.append({"to": to_email, "type": "email_change_verify", "code": code})
+        return True
+
+    async def fake_send_email_change_notice(to_email, new_email, lang="en"):
+        sent_emails.append({"to": to_email, "type": "email_change_notice", "new_email": new_email})
+        return True
+
+    monkeypatch.setattr("app.services.email.send_email", fake_send_email)
+    monkeypatch.setattr("app.services.email.send_password_reset_email", fake_send_password_reset)
+    monkeypatch.setattr("app.services.email.send_email_change_verification", fake_send_email_change_verify)
+    monkeypatch.setattr("app.services.email.send_email_change_notice", fake_send_email_change_notice)
+    monkeypatch.setattr("app.services.account.send_password_reset_email", fake_send_password_reset)
+    monkeypatch.setattr("app.services.account.send_email_change_verification", fake_send_email_change_verify)
+    monkeypatch.setattr("app.services.account.send_email_change_notice", fake_send_email_change_notice)
+    return sent_emails
 
 
 # Shared test engine

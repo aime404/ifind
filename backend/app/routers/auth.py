@@ -1,21 +1,24 @@
 """Auth router — register, login, forgot/reset password."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.dependencies import get_current_user
+from app.models.user import User
 from app.schemas.auth import (
+    ForgotPasswordRequest,
     LoginRequest,
     MessageResponse,
     RegisterRequest,
+    ResetPasswordRequest,
     TokenResponse,
     UserResponse,
 )
+from app.services.account import request_password_reset, reset_password_with_code
 from app.services.auth import authenticate_user, register_user
-from app.dependencies import get_current_user
-from app.models.user import User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -79,6 +82,36 @@ async def login(
         raise
 
     return TokenResponse(access_token=token)
+
+
+@router.post("/forgot-password", response_model=MessageResponse)
+@limiter.limit("5/minute")
+async def forgot_password_endpoint(
+    request: Request,
+    body: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    """Request a password reset code. Always returns success to avoid email enumeration."""
+    await request_password_reset(db, email=body.email, background_tasks=background_tasks)
+    return MessageResponse(detail="PASSWORD_RESET_CODE_SENT")
+
+
+@router.post("/reset-password", response_model=MessageResponse)
+@limiter.limit("5/minute")
+async def reset_password_endpoint(
+    request: Request,
+    body: ResetPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Reset password using 6-digit verification code."""
+    await reset_password_with_code(
+        db,
+        email=body.email,
+        code=body.code,
+        new_password=body.new_password,
+    )
+    return MessageResponse(detail="PASSWORD_RESET_SUCCESSFUL")
 
 
 @router.get("/me", response_model=UserResponse)
