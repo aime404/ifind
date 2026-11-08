@@ -32,15 +32,45 @@ from app.models.user import User, UserRole  # noqa: E402
 pwd_context.update(bcrypt__default_rounds=4)
 
 
+@pytest.fixture(autouse=True)
+def mock_cloudinary(monkeypatch):
+    """Mock Cloudinary upload and delete so tests never upload real images."""
+    uploaded_files: dict[str, bytes] = {}
+
+    def fake_upload_image(file_bytes: bytes, folder: str = "ifind/reports") -> dict[str, str]:
+        import uuid
+        fake_id = f"test_{uuid.uuid4().hex[:12]}"
+        url = f"https://res.cloudinary.com/demo/image/upload/{fake_id}.jpg"
+        uploaded_files[fake_id] = file_bytes
+        return {"url": url, "public_id": fake_id}
+
+    def fake_delete_image(public_id: str) -> None:
+        uploaded_files.pop(public_id, None)
+
+    monkeypatch.setattr("app.services.cloudinary.upload_image", fake_upload_image)
+    monkeypatch.setattr("app.services.cloudinary.delete_image", fake_delete_image)
+    monkeypatch.setattr("app.services.report.upload_image", fake_upload_image)
+    monkeypatch.setattr("app.services.report.delete_image", fake_delete_image)
+    return uploaded_files
+
+
 @pytest_asyncio.fixture
 async def db_session() -> AsyncGenerator[AsyncSession, None]:
-    """Create all tables, yield a session, then drop everything."""
-    engine = create_async_engine(
-        "sqlite+aiosqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-        echo=False,
-    )
+    """Create all tables, yield a session, then drop everything.
+
+    Supports SQLite (default) and PostgreSQL via TEST_DATABASE_URL env var.
+    """
+    test_db_url = os.environ.get("TEST_DATABASE_URL")
+    if test_db_url:
+        engine = create_async_engine(test_db_url, echo=False, pool_pre_ping=True)
+    else:
+        engine = create_async_engine(
+            "sqlite+aiosqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+            echo=False,
+        )
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 

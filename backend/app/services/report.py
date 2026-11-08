@@ -1,0 +1,366 @@
+"""Report service — CRUD, filtering, status rules, and audit logging."""
+
+import math
+from datetime import date
+from typing import Any
+from uuid import UUID
+
+from fastapi import HTTPException, UploadFile, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.models.match import Match, MatchStatus
+from app.models.report import ModerationState, Report, ReportCategory, ReportStatus, ReportType
+from app.models.user import User, UserRole
+from app.schemas.report import ReportCreate, ReportUpdate
+from app.services.audit import write_audit_log
+from app.services.cloudinary import delete_image, upload_image, validate_image_file
+
+
+def _report_to_dict(report: Report) -> dict[str, Any]:
+    """Helper to convert report state to a serializable dictionary for audit logs."""
+    return {
+        "id": str(report.id),
+        "user_id": str(report.user_id),
+        "type": str(report.type),
+        "name": report.name,
+        "description": report.description,
+        "category": str(report.category),
+        "location": report.location,
+        "event_date": report.event_date.isoformat(),
+        "image_url": report.image_url,
+        "image_public_id": report.image_public_id,
+        "status": str(report.status),
+        "moderation_state": str(report.moderation_state),
+    }
+
+
+async def create_report(
+    db: AsyncSession,
+    *,
+    user: User,
+    data: ReportCreate,
+    file: UploadFile | None = None,
+) -> Report:
+    """Create a new lost or found report."""
+    image_url: str | None = None
+    image_public_id: str | None = None
+
+    if file and file.filename:
+        file_bytes = await validate_image_file(file)
+        upload_result = upload_image(file_bytes, folder="ifind/reports")
+        image_url = upload_result["url"]
+        image_public_id = upload_result["public_id"]
+
+    report = Report(
+        user_id=user.id,
+        type=data.type.value if hasattr(data.type, "value") else str(data.type),
+        name=data.name.strip(),
+        description=data.description.strip(),
+        category=data.category.value if hasattr(data.category, "value") else str(data.category),
+        location=data.location.strip(),
+        event_date=data.event_date,
+        image_url=image_url,
+        image_public_id=image_public_id,
+        status=ReportStatus.SUBMITTED.value,
+        moderation_state=ModerationState.VISIBLE.value,
+    )
+    db.add(report)
+    await db.flush()
+
+    await write_audit_log(
+        db,
+        actor_id=user.id,
+        action="report.created",
+        entity_type="report",
+        entity_id=report.id,
+        after=_report_to_dict(report),
+    )
+
+    await db.commit()
+    await db.refresh(report)
+
+    # Re-query with eager-loaded user for response
+    return await get_report_by_id(db, report.id, current_user=user)
+
+
+async def get_report_by_id(
+    db: AsyncSession,
+    report_id: UUID,
+    *,
+    current_user: User | None = None,
+) -> Report:
+    """Fetch a single report by ID, checking visibility permissions."""
+    stmt = (
+        select(Report)
+        .options(selectinload(Report.user))
+        .where(Report.id == report_id)
+    )
+    result = await db.execute(stmt)
+    report = result.scalar_one_or_none()
+
+    if report is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="REPORT_NOT_FOUND",
+        )
+
+    # If hidden or deleted, only owner or admin can view
+    is_owner = current_user is not None and current_user.id == report.user_id
+    is_admin = current_user is not None and current_user.role == UserRole.ADMIN.value
+    if report.moderation_state != ModerationState.VISIBLE.value and not (is_owner or is_admin):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="REPORT_NOT_FOUND",
+        )
+
+    return report
+
+
+async def list_reports(
+    db: AsyncSession,
+    *,
+    report_type: ReportType | None = None,
+    category: ReportCategory | None = None,
+    report_status: ReportStatus | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    search: str | None = None,
+    page: int = 1,
+    limit: int = 20,
+) -> tuple[list[Report], int, int]:
+    """Search and filter public visible reports with pagination.
+
+    Returns (reports, total_count, total_pages).
+    """
+    page = max(1, page)
+    limit = max(1, min(100, limit))
+    offset = (page - 1) * limit
+
+    base_query = select(Report).where(Report.moderation_state == ModerationState.VISIBLE.value)
+
+    if report_type:
+        val = report_type.value if hasattr(report_type, "value") else str(report_type)
+        base_query = base_query.where(Report.type == val)
+
+    if category:
+        val = category.value if hasattr(category, "value") else str(category)
+        base_query = base_query.where(Report.category == val)
+
+    if report_status:
+        val = report_status.value if hasattr(report_status, "value") else str(report_status)
+        base_query = base_query.where(Report.status == val)
+
+    if date_from:
+        base_query = base_query.where(Report.event_date >= date_from)
+
+    if date_to:
+        base_query = base_query.where(Report.event_date <= date_to)
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        base_query = base_query.where(
+            or_(
+                Report.name.ilike(term),
+                Report.description.ilike(term),
+                Report.location.ilike(term),
+            )
+        )
+
+    # Count total
+    count_stmt = select(func.count()).select_from(base_query.subquery())
+    total_count = (await db.execute(count_stmt)).scalar() or 0
+    total_pages = math.ceil(total_count / limit) if total_count > 0 else 0
+
+    # Fetch items with eager-loaded user
+    items_stmt = (
+        base_query.options(selectinload(Report.user))
+        .order_by(Report.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    items_res = await db.execute(items_stmt)
+    reports = list(items_res.scalars().all())
+
+    return reports, total_count, total_pages
+
+
+async def list_my_reports(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    report_type: ReportType | None = None,
+    report_status: ReportStatus | None = None,
+    page: int = 1,
+    limit: int = 20,
+) -> tuple[list[Report], int, int]:
+    """List reports created by the current user with status tracking."""
+    page = max(1, page)
+    limit = max(1, min(100, limit))
+    offset = (page - 1) * limit
+
+    base_query = select(Report).where(Report.user_id == user_id)
+
+    if report_type:
+        val = report_type.value if hasattr(report_type, "value") else str(report_type)
+        base_query = base_query.where(Report.type == val)
+
+    if report_status:
+        val = report_status.value if hasattr(report_status, "value") else str(report_status)
+        base_query = base_query.where(Report.status == val)
+
+    count_stmt = select(func.count()).select_from(base_query.subquery())
+    total_count = (await db.execute(count_stmt)).scalar() or 0
+    total_pages = math.ceil(total_count / limit) if total_count > 0 else 0
+
+    items_stmt = (
+        base_query.options(selectinload(Report.user))
+        .order_by(Report.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    items_res = await db.execute(items_stmt)
+    reports = list(items_res.scalars().all())
+
+    return reports, total_count, total_pages
+
+
+async def check_confirmed_match_exists(db: AsyncSession, report_id: UUID) -> bool:
+    """Check if the report is part of a confirmed match."""
+    stmt = select(Match).where(
+        or_(
+            Match.lost_report_id == report_id,
+            Match.found_report_id == report_id,
+        ),
+        Match.status == MatchStatus.CONFIRMED.value,
+    )
+    result = await db.execute(stmt)
+    return result.scalar_one_or_none() is not None
+
+
+async def update_report(
+    db: AsyncSession,
+    *,
+    report_id: UUID,
+    user: User,
+    data: ReportUpdate,
+    file: UploadFile | None = None,
+    reason: str | None = None,
+) -> Report:
+    """Update a report's details, photo, or status."""
+    report = await get_report_by_id(db, report_id, current_user=user)
+
+    is_owner = report.user_id == user.id
+    is_admin = user.role == UserRole.ADMIN.value
+    if not (is_owner or is_admin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="PERMISSION_DENIED",
+        )
+
+    before_state = _report_to_dict(report)
+
+    # Status transition rules
+    if data.status is not None:
+        new_status = data.status.value if hasattr(data.status, "value") else str(data.status)
+        if new_status == ReportStatus.RESOLVED.value and report.status != ReportStatus.RESOLVED.value:
+            if not is_admin:
+                has_confirmed = await check_confirmed_match_exists(db, report.id)
+                if not has_confirmed:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="CANNOT_RESOLVE_WITHOUT_CONFIRMED_MATCH",
+                    )
+        report.status = new_status
+
+    # Editable attributes
+    if data.name is not None:
+        report.name = data.name.strip()
+    if data.description is not None:
+        report.description = data.description.strip()
+    if data.category is not None:
+        report.category = (
+            data.category.value if hasattr(data.category, "value") else str(data.category)
+        )
+    if data.location is not None:
+        report.location = data.location.strip()
+    if data.event_date is not None:
+        report.event_date = data.event_date
+
+    # Photo removal or replacement
+    old_public_id = report.image_public_id
+    if data.remove_image and not (file and file.filename):
+        if old_public_id:
+            delete_image(old_public_id)
+        report.image_url = None
+        report.image_public_id = None
+    elif file and file.filename:
+        file_bytes = await validate_image_file(file)
+        if old_public_id:
+            delete_image(old_public_id)
+        upload_res = upload_image(file_bytes, folder="ifind/reports")
+        report.image_url = upload_res["url"]
+        report.image_public_id = upload_res["public_id"]
+
+    after_state = _report_to_dict(report)
+
+    action = (
+        "report.status_changed"
+        if before_state["status"] != after_state["status"]
+        else "report.updated"
+    )
+
+    await write_audit_log(
+        db,
+        actor_id=user.id,
+        action=action,
+        entity_type="report",
+        entity_id=report.id,
+        reason=reason,
+        before=before_state,
+        after=after_state,
+    )
+
+    await db.commit()
+    await db.refresh(report)
+
+    return await get_report_by_id(db, report.id, current_user=user)
+
+
+async def delete_report(
+    db: AsyncSession,
+    *,
+    report_id: UUID,
+    user: User,
+    reason: str | None = None,
+) -> None:
+    """Delete a report, removing any associated Cloudinary photo and writing audit log."""
+    report = await get_report_by_id(db, report_id, current_user=user)
+
+    is_owner = report.user_id == user.id
+    is_admin = user.role == UserRole.ADMIN.value
+    if not (is_owner or is_admin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="PERMISSION_DENIED",
+        )
+
+    before_state = _report_to_dict(report)
+
+    if report.image_public_id:
+        delete_image(report.image_public_id)
+
+    await write_audit_log(
+        db,
+        actor_id=user.id,
+        action="report.deleted",
+        entity_type="report",
+        entity_id=report.id,
+        reason=reason,
+        before=before_state,
+        after=None,
+    )
+
+    await db.delete(report)
+    await db.commit()
