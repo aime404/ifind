@@ -1,22 +1,86 @@
 """Pytest fixtures for iFind backend tests.
 
-Uses an in-memory SQLite database for fast, isolated tests.
-Each test gets a fresh database with all tables created.
+Supports in-memory SQLite (default for rapid local testing)
+and real Neon PostgreSQL via TEST_DATABASE_URL.
+Enforces strict safety checks so tests NEVER run against DATABASE_URL or DATABASE_URL_DIRECT.
 """
 
+import asyncio
 import os
+import sys
 from collections.abc import AsyncGenerator
+from pathlib import Path
+from urllib.parse import urlparse
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from dotenv import dotenv_values
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-# Override settings BEFORE importing app modules
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
-os.environ["DATABASE_URL_DIRECT"] = "sqlite+aiosqlite:///:memory:"
+# Ensure Windows uses SelectorEventLoop for async psycopg compatibility
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+# Load real environment variables from .env to perform safety checks
+env_path = Path(__file__).resolve().parent.parent / ".env"
+real_env = dotenv_values(env_path) if env_path.exists() else {}
+
+PRIMARY_DB_URL = real_env.get("DATABASE_URL")
+PRIMARY_DIRECT_URL = real_env.get("DATABASE_URL_DIRECT")
+TEST_DB_URL = os.environ.get("TEST_DATABASE_URL") or real_env.get("TEST_DATABASE_URL")
+
+
+def check_test_db_safety(test_url: str | None, main_url: str | None, direct_url: str | None) -> None:
+    """Refuse to run if TEST_DATABASE_URL matches DATABASE_URL or DATABASE_URL_DIRECT."""
+    if not test_url:
+        return
+
+    # Normalization helper
+    def _normalize(url: str) -> str:
+        return url.strip().replace("postgresql+psycopg://", "postgresql://")
+
+    norm_test = _normalize(test_url)
+    for forbidden, name in ((main_url, "DATABASE_URL"), (direct_url, "DATABASE_URL_DIRECT")):
+        if not forbidden:
+            continue
+        norm_forbidden = _normalize(forbidden)
+        if norm_test == norm_forbidden:
+            raise pytest.UsageError(
+                f"FATAL SAFETY VIOLATION: TEST_DATABASE_URL matches {name}! "
+                "Refusing to run tests against primary database."
+            )
+        try:
+            p_test = urlparse(norm_test)
+            p_forb = urlparse(norm_forbidden)
+            if p_test.hostname and p_test.hostname == p_forb.hostname and p_test.path == p_forb.path:
+                raise pytest.UsageError(
+                    f"FATAL SAFETY VIOLATION: TEST_DATABASE_URL points to the same host ({p_test.hostname}) "
+                    f"and database ({p_test.path}) as {name}! Refusing to run tests."
+                )
+        except Exception as e:
+            if isinstance(e, pytest.UsageError):
+                raise
+
+
+# Execute safety check immediately upon test session import
+check_test_db_safety(TEST_DB_URL, PRIMARY_DB_URL, PRIMARY_DIRECT_URL)
+
+# Configure environment for test runtime
+if TEST_DB_URL:
+    active_test_url = TEST_DB_URL
+    if active_test_url.startswith("postgresql://"):
+        active_test_url = active_test_url.replace("postgresql://", "postgresql+psycopg://", 1)
+    os.environ["DATABASE_URL"] = active_test_url
+    os.environ["DATABASE_URL_DIRECT"] = active_test_url
+else:
+    active_test_url = "sqlite+aiosqlite:///:memory:"
+    os.environ["DATABASE_URL"] = active_test_url
+    os.environ["DATABASE_URL_DIRECT"] = active_test_url
+
 os.environ["JWT_SECRET"] = "test-secret-key-for-testing-only"
 os.environ["JWT_EXPIRE_MINUTES"] = "60"
 os.environ["ADMIN_EMAIL"] = ""
@@ -25,8 +89,8 @@ os.environ["ADMIN_PASSWORD"] = ""
 from app.database import get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Base  # noqa: E402
-from app.security import create_access_token, hash_password, pwd_context  # noqa: E402
 from app.models.user import User, UserRole  # noqa: E402
+from app.security import create_access_token, hash_password, pwd_context  # noqa: E402
 
 # Fast hashing for tests (rounds=4 takes <2ms instead of 250ms)
 pwd_context.update(bcrypt__default_rounds=4)
@@ -39,6 +103,7 @@ def mock_cloudinary(monkeypatch):
 
     def fake_upload_image(file_bytes: bytes, folder: str = "ifind/reports") -> dict[str, str]:
         import uuid
+
         fake_id = f"test_{uuid.uuid4().hex[:12]}"
         url = f"https://res.cloudinary.com/demo/image/upload/{fake_id}.jpg"
         uploaded_files[fake_id] = file_bytes
@@ -54,35 +119,64 @@ def mock_cloudinary(monkeypatch):
     return uploaded_files
 
 
+# Shared test engine
+_is_postgres = active_test_url.startswith("postgresql")
+
+if _is_postgres:
+    test_engine = create_async_engine(
+        active_test_url,
+        echo=False,
+        pool_pre_ping=True,
+    )
+else:
+    test_engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        echo=False,
+    )
+
+test_session_factory = async_sessionmaker(
+    test_engine, class_=AsyncSession, expire_on_commit=False
+)
+
+
+@pytest_asyncio.fixture(scope="session", autouse=True)
+async def _init_database():
+    """Create all tables at start of test run and drop at end."""
+    async with test_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield
+    async with test_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+    await test_engine.dispose()
+
+
+CLEANUP_TABLES = [
+    "audit_logs",
+    "messages",
+    "conversations",
+    "notifications",
+    "email_change_requests",
+    "password_reset_tokens",
+    "matches",
+    "reports",
+    "users",
+]
+
+
 @pytest_asyncio.fixture
 async def db_session() -> AsyncGenerator[AsyncSession, None]:
-    """Create all tables, yield a session, then drop everything.
+    """Yield an active session, cleaning table contents between tests for isolation."""
+    async with test_engine.begin() as conn:
+        for tbl in CLEANUP_TABLES:
+            try:
+                await conn.execute(text(f"DELETE FROM {tbl}"))
+            except Exception:
+                pass
 
-    Supports SQLite (default) and PostgreSQL via TEST_DATABASE_URL env var.
-    """
-    test_db_url = os.environ.get("TEST_DATABASE_URL")
-    if test_db_url:
-        engine = create_async_engine(test_db_url, echo=False, pool_pre_ping=True)
-    else:
-        engine = create_async_engine(
-            "sqlite+aiosqlite://",
-            connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
-            echo=False,
-        )
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    session_factory = async_sessionmaker(
-        engine, class_=AsyncSession, expire_on_commit=False
-    )
-    async with session_factory() as session:
+    async with test_session_factory() as session:
         yield session
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
 
 
 @pytest_asyncio.fixture

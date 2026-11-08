@@ -67,6 +67,7 @@ async def list_reports_endpoint(
     search: str | None = Query(default=None, description="Text search on name, description, location"),
     page: int = Query(default=1, ge=1, description="Page number"),
     limit: int = Query(default=20, ge=1, le=100, description="Items per page"),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Search and filter reports with pagination. Returns only visible reports."""

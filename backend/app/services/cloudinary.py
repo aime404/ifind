@@ -16,6 +16,22 @@ MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
+def detect_image_format(content: bytes) -> str | None:
+    """Detect image format by inspecting magic bytes.
+
+    Supports JPEG, PNG, and WebP.
+    """
+    if len(content) < 12:
+        return None
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 class CloudinaryUploadResult(TypedDict):
     url: str
     public_id: str
@@ -33,7 +49,7 @@ def init_cloudinary() -> None:
 
 
 async def validate_image_file(file: UploadFile) -> bytes:
-    """Validate content type and size of an uploaded image file."""
+    """Validate content type, size, and magic bytes of an uploaded image file."""
     if file.content_type not in ALLOWED_IMAGE_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -45,6 +61,14 @@ async def validate_image_file(file: UploadFile) -> bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="IMAGE_TOO_LARGE",
+        )
+
+    # Magic bytes verification to prevent spoofed content types
+    detected = detect_image_format(content)
+    if not detected or detected not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="INVALID_IMAGE_CONTENT",
         )
 
     # Reset position for potential re-reads

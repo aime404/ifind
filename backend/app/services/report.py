@@ -264,8 +264,19 @@ async def update_report(
     # Status transition rules
     if data.status is not None:
         new_status = data.status.value if hasattr(data.status, "value") else str(data.status)
-        if new_status == ReportStatus.RESOLVED.value and report.status != ReportStatus.RESOLVED.value:
-            if not is_admin:
+        if not is_admin:
+            # Normal users may ONLY transition to "resolved"
+            if new_status in (ReportStatus.UNDER_REVIEW.value, ReportStatus.MATCHED.value):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="STATUS_RESTRICTED_TO_SYSTEM_OR_ADMIN",
+                )
+            if new_status != ReportStatus.RESOLVED.value:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="STATUS_CHANGE_NOT_PERMITTED",
+                )
+            if report.status != ReportStatus.RESOLVED.value:
                 has_confirmed = await check_confirmed_match_exists(db, report.id)
                 if not has_confirmed:
                     raise HTTPException(

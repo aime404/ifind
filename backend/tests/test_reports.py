@@ -186,26 +186,38 @@ async def test_list_and_search_reports(
         assert resp.status_code == 201
 
     # 1. Search text 'iPhone'
-    res = await client.get("/api/reports?search=iPhone")
+    res = await client.get(
+        "/api/reports?search=iPhone",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
     assert res.status_code == 200
     data = res.json()
     assert data["total"] == 1
     assert data["items"][0]["name"] == "Apple iPhone 14 Pro"
 
     # 2. Filter by type 'found'
-    res = await client.get("/api/reports?type=found")
+    res = await client.get(
+        "/api/reports?type=found",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
     assert res.status_code == 200
     assert res.json()["total"] == 1
     assert res.json()["items"][0]["category"] == "wallet"
 
     # 3. Filter by category 'bag'
-    res = await client.get("/api/reports?category=bag")
+    res = await client.get(
+        "/api/reports?category=bag",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
     assert res.status_code == 200
     assert res.json()["total"] == 1
     assert res.json()["items"][0]["name"] == "Blue HP Laptop Bag"
 
     # 4. Filter by date range (from 2026-11-02 to 2026-11-04)
-    res = await client.get("/api/reports?date_from=2026-11-02&date_to=2026-11-04")
+    res = await client.get(
+        "/api/reports?date_from=2026-11-02&date_to=2026-11-04",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
     assert res.status_code == 200
     assert res.json()["total"] == 1
     assert res.json()["items"][0]["name"] == "Black Leather Wallet"
@@ -229,7 +241,10 @@ async def test_reports_pagination(client: AsyncClient, user_token: str):
         )
 
     # Page 1, limit 2
-    res_p1 = await client.get("/api/reports?page=1&limit=2")
+    res_p1 = await client.get(
+        "/api/reports?page=1&limit=2",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
     assert res_p1.status_code == 200
     d1 = res_p1.json()
     assert len(d1["items"]) == 2
@@ -238,7 +253,10 @@ async def test_reports_pagination(client: AsyncClient, user_token: str):
     assert d1["total_pages"] == 3
 
     # Page 2, limit 2
-    res_p2 = await client.get("/api/reports?page=2&limit=2")
+    res_p2 = await client.get(
+        "/api/reports?page=2&limit=2",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
     assert res_p2.status_code == 200
     d2 = res_p2.json()
     assert len(d2["items"]) == 2
@@ -636,3 +654,378 @@ async def test_delete_report_owner(
     audit = (await db_session.execute(audit_stmt)).scalar_one_or_none()
     assert audit is not None
     assert audit.before["name"] == "Sunglasses"
+
+
+# ─── Phase 2 Fixes Verification Tests ────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_unauthenticated_reports_access_rejected(
+    client: AsyncClient, user_token: str
+):
+    """GET /api/reports and GET /api/reports/{id} require authentication (401)."""
+    # 1. GET /api/reports without token -> 401
+    resp_list = await client.get("/api/reports")
+    assert resp_list.status_code == 401
+
+    # 2. Create a report with token to test GET /{id}
+    create_resp = await client.post(
+        "/api/reports",
+        data={
+            "type": "lost",
+            "name": "Auth Test Item",
+            "description": "Requires auth to view",
+            "category": "phone",
+            "location": "Cafeteria",
+            "event_date": "2026-11-08",
+        },
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert create_resp.status_code == 201
+    report_id = create_resp.json()["id"]
+
+    # 3. GET /api/reports/{id} without token -> 401
+    resp_get = await client.get(f"/api/reports/{report_id}")
+    assert resp_get.status_code == 401
+
+    # 4. With token -> 200
+    resp_get_auth = await client.get(
+        f"/api/reports/{report_id}",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp_get_auth.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_report_author_privacy_never_exposes_email_or_phone(
+    client: AsyncClient, db_session: AsyncSession
+):
+    """Report responses expose ONLY author id, full_name and avatar_url (never email or phone)."""
+    # Create author with sensitive phone and email
+    author = User(
+        id=uuid4(),
+        email="sensitive_author@campus.edu",
+        password_hash=hash_password("SecretPass123"),
+        full_name="Secret Author",
+        phone="+250788123456",
+        avatar_url="https://res.cloudinary.com/demo/image/upload/avatar.jpg",
+        role=UserRole.USER.value,
+        is_active=True,
+    )
+    db_session.add(author)
+    await db_session.commit()
+    author_token = create_access_token(author.id, author.role, author.token_version)
+
+    # Author creates a report
+    create_resp = await client.post(
+        "/api/reports",
+        data={
+            "type": "lost",
+            "name": "Math Textbook",
+            "description": "Calculus 9th edition",
+            "category": "books",
+            "location": "Science Library",
+            "event_date": "2026-11-08",
+        },
+        headers={"Authorization": f"Bearer {author_token}"},
+    )
+    assert create_resp.status_code == 201
+    report_data = create_resp.json()
+    report_id = report_data["id"]
+
+    # Verify create response author data
+    author_summary = report_data["user"]
+    assert author_summary is not None
+    assert author_summary["id"] == str(author.id)
+    assert author_summary["full_name"] == "Secret Author"
+    assert author_summary["avatar_url"] == "https://res.cloudinary.com/demo/image/upload/avatar.jpg"
+    assert "email" not in author_summary
+    assert "phone" not in author_summary
+    assert "password" not in author_summary
+    assert "password_hash" not in author_summary
+    assert "email" not in report_data
+    assert "phone" not in report_data
+
+    # Verify GET /api/reports/{id}
+    get_resp = await client.get(
+        f"/api/reports/{report_id}",
+        headers={"Authorization": f"Bearer {author_token}"},
+    )
+    assert get_resp.status_code == 200
+    get_author = get_resp.json()["user"]
+    assert "email" not in get_author
+    assert "phone" not in get_author
+
+    # Verify GET /api/reports (list)
+    list_resp = await client.get(
+        "/api/reports",
+        headers={"Authorization": f"Bearer {author_token}"},
+    )
+    assert list_resp.status_code == 200
+    first_item_user = list_resp.json()["items"][0]["user"]
+    assert "email" not in first_item_user
+    assert "phone" not in first_item_user
+
+
+@pytest.mark.asyncio
+async def test_normal_user_status_transition_restrictions(
+    client: AsyncClient, user_token: str, admin_token: str
+):
+    """Normal users cannot set status to under_review, matched, or submitted via PATCH.
+
+    Only admins can set those statuses; normal users may only request resolved (with confirmed match).
+    """
+    create_resp = await client.post(
+        "/api/reports",
+        data={
+            "type": "lost",
+            "name": "Status Test Backpack",
+            "description": "Black Osprey bag",
+            "category": "bag",
+            "location": "Gym",
+            "event_date": "2026-11-07",
+        },
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert create_resp.status_code == 201
+    report_id = create_resp.json()["id"]
+
+    # 1. Normal user attempts to set under_review -> 403 Forbidden
+    resp_under_review = await client.patch(
+        f"/api/reports/{report_id}",
+        json={"status": "under_review"},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp_under_review.status_code == 403
+    assert resp_under_review.json()["detail"] == "STATUS_RESTRICTED_TO_SYSTEM_OR_ADMIN"
+
+    # 2. Normal user attempts to set matched -> 403 Forbidden
+    resp_matched = await client.patch(
+        f"/api/reports/{report_id}",
+        json={"status": "matched"},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp_matched.status_code == 403
+    assert resp_matched.json()["detail"] == "STATUS_RESTRICTED_TO_SYSTEM_OR_ADMIN"
+
+    # 3. Normal user attempts to set submitted -> 403 Forbidden
+    resp_submitted = await client.patch(
+        f"/api/reports/{report_id}",
+        json={"status": "submitted"},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp_submitted.status_code == 403
+    assert resp_submitted.json()["detail"] == "STATUS_CHANGE_NOT_PERMITTED"
+
+    # 4. Admin CAN set under_review -> 200 OK
+    admin_ur = await client.patch(
+        f"/api/reports/{report_id}",
+        json={"status": "under_review"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert admin_ur.status_code == 200
+    assert admin_ur.json()["status"] == "under_review"
+
+    # 5. Admin CAN set matched -> 200 OK
+    admin_m = await client.patch(
+        f"/api/reports/{report_id}",
+        json={"status": "matched"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert admin_m.status_code == 200
+    assert admin_m.json()["status"] == "matched"
+
+
+@pytest.mark.asyncio
+async def test_category_validation_against_fixed_list(
+    client: AsyncClient, user_token: str
+):
+    """Category must strictly match the fixed 9 categories."""
+    valid_categories = [
+        "phone", "electronics", "bag", "documents_id",
+        "keys", "clothing", "books", "wallet", "other"
+    ]
+
+    # Invalid category on POST -> 422 Unprocessable Entity
+    bad_create = await client.post(
+        "/api/reports",
+        data={
+            "type": "lost",
+            "name": "Invalid Category Item",
+            "description": "Testing category validation",
+            "category": "furniture",  # Not in fixed list
+            "location": "Hallway",
+            "event_date": "2026-11-08",
+        },
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert bad_create.status_code == 422
+
+    # Create a valid report
+    good_create = await client.post(
+        "/api/reports",
+        data={
+            "type": "lost",
+            "name": "Valid Phone Item",
+            "description": "Valid category phone",
+            "category": "phone",
+            "location": "Hallway",
+            "event_date": "2026-11-08",
+        },
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert good_create.status_code == 201
+    rep_id = good_create.json()["id"]
+
+    # Invalid category on PATCH -> 422
+    bad_patch = await client.patch(
+        f"/api/reports/{rep_id}",
+        json={"category": "vehicle"},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert bad_patch.status_code == 422
+
+    # Invalid category filter on GET -> 422
+    bad_filter = await client.get(
+        "/api/reports?category=unknown_category",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert bad_filter.status_code == 422
+
+    # Verify each of the 9 valid categories can be updated to
+    for cat in valid_categories:
+        good_patch = await client.patch(
+            f"/api/reports/{rep_id}",
+            json={"category": cat},
+            headers={"Authorization": f"Bearer {user_token}"},
+        )
+        assert good_patch.status_code == 200
+        assert good_patch.json()["category"] == cat
+
+
+@pytest.mark.asyncio
+async def test_image_magic_bytes_content_validation(
+    client: AsyncClient, user_token: str
+):
+    """Uploaded images are verified by actual magic bytes, not just client Content-Type."""
+    # 1. Spoofed JPEG: text file with image/jpeg header -> 400 INVALID_IMAGE_CONTENT
+    fake_text_bytes = b"This is plain text pretending to be a JPEG image!"
+    spoofed_file = {"file": ("malicious.jpg", io.BytesIO(fake_text_bytes), "image/jpeg")}
+    resp_spoof = await client.post(
+        "/api/reports",
+        data={
+            "type": "found",
+            "name": "Spoofed Image Item",
+            "description": "Testing content spoofing",
+            "category": "other",
+            "location": "Computer Lab",
+            "event_date": "2026-11-08",
+        },
+        files=spoofed_file,
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp_spoof.status_code == 400
+    assert resp_spoof.json()["detail"] == "INVALID_IMAGE_CONTENT"
+
+    # 2. Valid JPEG magic bytes (\xff\xd8\xff...) -> 201
+    valid_jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 50
+    resp_jpeg = await client.post(
+        "/api/reports",
+        data={
+            "type": "found",
+            "name": "Real JPEG Item",
+            "description": "Real JPEG file",
+            "category": "other",
+            "location": "Computer Lab",
+            "event_date": "2026-11-08",
+        },
+        files={"file": ("photo.jpg", io.BytesIO(valid_jpeg), "image/jpeg")},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp_jpeg.status_code == 201
+    assert resp_jpeg.json()["image_url"] is not None
+
+    # 3. Valid PNG magic bytes (\x89PNG\r\n\x1a\n...) -> 201
+    valid_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 50
+    resp_png = await client.post(
+        "/api/reports",
+        data={
+            "type": "found",
+            "name": "Real PNG Item",
+            "description": "Real PNG file",
+            "category": "other",
+            "location": "Computer Lab",
+            "event_date": "2026-11-08",
+        },
+        files={"file": ("photo.png", io.BytesIO(valid_png), "image/png")},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp_png.status_code == 201
+    assert resp_png.json()["image_url"] is not None
+
+    # 4. Valid WebP magic bytes (RIFF....WEBP...) -> 201
+    valid_webp = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 50
+    resp_webp = await client.post(
+        "/api/reports",
+        data={
+            "type": "found",
+            "name": "Real WebP Item",
+            "description": "Real WebP file",
+            "category": "other",
+            "location": "Computer Lab",
+            "event_date": "2026-11-08",
+        },
+        files={"file": ("photo.webp", io.BytesIO(valid_webp), "image/webp")},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp_webp.status_code == 201
+    assert resp_webp.json()["image_url"] is not None
+
+    # 5. Disallowed client content type (e.g. application/pdf) -> 400 INVALID_IMAGE_FORMAT
+    resp_disallowed = await client.post(
+        "/api/reports",
+        data={
+            "type": "found",
+            "name": "PDF Item",
+            "description": "PDF file",
+            "category": "other",
+            "location": "Computer Lab",
+            "event_date": "2026-11-08",
+        },
+        files={"file": ("doc.pdf", io.BytesIO(b"%PDF-1.5"), "application/pdf")},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp_disallowed.status_code == 400
+    assert resp_disallowed.json()["detail"] == "INVALID_IMAGE_FORMAT"
+
+
+def test_test_db_safety_check():
+    """Verify check_test_db_safety refuses when TEST_DATABASE_URL matches primary database."""
+    from tests.conftest import check_test_db_safety
+
+    primary = "postgresql+psycopg://user:pass@ep-test-pooler.neon.tech/neondb?sslmode=require"
+    direct = "postgresql+psycopg://user:pass@ep-test.neon.tech/neondb?sslmode=require"
+
+    # Exact match with primary -> raises UsageError
+    with pytest.raises(pytest.UsageError, match="FATAL SAFETY VIOLATION"):
+        check_test_db_safety(primary, primary, direct)
+
+    # Exact match with direct -> raises UsageError
+    with pytest.raises(pytest.UsageError, match="FATAL SAFETY VIOLATION"):
+        check_test_db_safety(direct, primary, direct)
+
+    # Same host and db path -> raises UsageError
+    with pytest.raises(pytest.UsageError, match="FATAL SAFETY VIOLATION"):
+        check_test_db_safety(
+            "postgresql+psycopg://user2:pass2@ep-test.neon.tech/neondb",
+            primary,
+            direct,
+        )
+
+    # Distinct test branch -> passes safely
+    check_test_db_safety(
+        "postgresql+psycopg://user:pass@ep-branch-test.neon.tech/neondb",
+        primary,
+        direct,
+    )
+    # None or empty -> passes
+    check_test_db_safety(None, primary, direct)
