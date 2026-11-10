@@ -5,7 +5,7 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from fastapi import HTTPException, UploadFile, status
+from fastapi import BackgroundTasks, HTTPException, UploadFile, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -42,8 +42,9 @@ async def create_report(
     user: User,
     data: ReportCreate,
     file: UploadFile | None = None,
+    background_tasks: BackgroundTasks | None = None,
 ) -> Report:
-    """Create a new lost or found report."""
+    """Create a new lost or found report and evaluate matching against candidates."""
     image_url: str | None = None
     image_public_id: str | None = None
 
@@ -80,6 +81,15 @@ async def create_report(
 
     await db.commit()
     await db.refresh(report)
+
+    # Trigger smart matching against existing active candidates of opposite type
+    try:
+        from app.services.matching import find_and_create_matches
+        await find_and_create_matches(db, report=report, background_tasks=background_tasks)
+    except Exception as e:
+        # Never break report creation if matching experiences an unexpected issue
+        import logging
+        logging.getLogger("ifind.matching").warning("Matching trigger failed on create: %s", e)
 
     # Re-query with eager-loaded user for response
     return await get_report_by_id(db, report.id, current_user=user)
@@ -247,6 +257,7 @@ async def update_report(
     data: ReportUpdate,
     file: UploadFile | None = None,
     reason: str | None = None,
+    background_tasks: BackgroundTasks | None = None,
 ) -> Report:
     """Update a report's details, photo, or status."""
     report = await get_report_by_id(db, report_id, current_user=user)
@@ -335,6 +346,16 @@ async def update_report(
 
     await db.commit()
     await db.refresh(report)
+
+    # Trigger matching if report text or details were edited
+    if any(x is not None for x in (data.name, data.description, data.category, data.location, data.event_date)):
+        if report.status in (ReportStatus.SUBMITTED.value, ReportStatus.UNDER_REVIEW.value, ReportStatus.MATCHED.value):
+            try:
+                from app.services.matching import find_and_create_matches
+                await find_and_create_matches(db, report=report, background_tasks=background_tasks)
+            except Exception as e:
+                import logging
+                logging.getLogger("ifind.matching").warning("Matching trigger failed on update: %s", e)
 
     return await get_report_by_id(db, report.id, current_user=user)
 

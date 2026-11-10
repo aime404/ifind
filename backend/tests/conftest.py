@@ -159,6 +159,32 @@ def mock_email_service(monkeypatch):
     monkeypatch.setattr("app.services.account.send_password_reset_email", fake_send_password_reset)
     monkeypatch.setattr("app.services.account.send_email_change_verification", fake_send_email_change_verify)
     monkeypatch.setattr("app.services.account.send_email_change_notice", fake_send_email_change_notice)
+
+    # Match email mocks
+    async def fake_send_match_found(to_email, recipient_name, item_name, match_score, lang="en"):
+        sent_emails.append({
+            "to": to_email, "type": "match_found", "item": item_name, "score": match_score, "lang": lang,
+        })
+        return True
+
+    async def fake_send_match_confirmed(to_email, recipient_name, item_name, lang="en"):
+        sent_emails.append({
+            "to": to_email, "type": "match_confirmed", "item": item_name, "lang": lang,
+        })
+        return True
+
+    async def fake_send_match_rejected(to_email, recipient_name, item_name, lang="en"):
+        sent_emails.append({
+            "to": to_email, "type": "match_rejected", "item": item_name, "lang": lang,
+        })
+        return True
+
+    monkeypatch.setattr("app.services.email.send_match_found_email", fake_send_match_found)
+    monkeypatch.setattr("app.services.email.send_match_confirmed_email", fake_send_match_confirmed)
+    monkeypatch.setattr("app.services.email.send_match_rejected_email", fake_send_match_rejected)
+    monkeypatch.setattr("app.services.matching.send_match_found_email", fake_send_match_found)
+    monkeypatch.setattr("app.services.matching.send_match_confirmed_email", fake_send_match_confirmed)
+    monkeypatch.setattr("app.services.matching.send_match_rejected_email", fake_send_match_rejected)
     return sent_emails
 
 
@@ -285,3 +311,29 @@ async def user_token(test_user: User) -> str:
 async def admin_token(test_admin: User) -> str:
     """Return a valid JWT for the test admin."""
     return create_access_token(test_admin.id, test_admin.role, test_admin.token_version)
+
+
+@pytest_asyncio.fixture
+async def test_user2(db_session: AsyncSession) -> User:
+    """Create and return a second regular test user (for matching tests)."""
+    user = User(
+        id=uuid4(),
+        email="testuser2@example.com",
+        password_hash=hash_password("TestPass456"),
+        full_name="Test User Two",
+        role=UserRole.USER.value,
+        is_active=True,
+        email_notifications_enabled=True,
+        preferred_language="fr",
+        token_version=0,
+    )
+    db_session.add(user)
+    await db_session.commit()
+    await db_session.refresh(user)
+    return user
+
+
+@pytest_asyncio.fixture
+async def user2_token(test_user2: User) -> str:
+    """Return a valid JWT for the second test user."""
+    return create_access_token(test_user2.id, test_user2.role, test_user2.token_version)

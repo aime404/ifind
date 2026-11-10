@@ -3,7 +3,7 @@
 from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -38,6 +38,7 @@ async def create_report_endpoint(
     location: str = Form(..., min_length=1, max_length=300),
     event_date: date = Form(...),
     file: UploadFile | None = File(default=None),
+    background_tasks: BackgroundTasks = BackgroundTasks(),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -50,7 +51,13 @@ async def create_report_endpoint(
         location=location,
         event_date=event_date,
     )
-    return await create_report(db, user=current_user, data=report_data, file=file)
+    return await create_report(
+        db,
+        user=current_user,
+        data=report_data,
+        file=file,
+        background_tasks=background_tasks,
+    )
 
 
 @router.get(
@@ -144,6 +151,7 @@ async def get_report_endpoint(
 async def update_report_endpoint(
     id: UUID,
     body: ReportUpdate,
+    background_tasks: BackgroundTasks = BackgroundTasks(),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -151,7 +159,13 @@ async def update_report_endpoint(
 
     Resolving requires a confirmed match or admin action.
     """
-    return await update_report(db, report_id=id, user=current_user, data=body)
+    return await update_report(
+        db,
+        report_id=id,
+        user=current_user,
+        data=body,
+        background_tasks=background_tasks,
+    )
 
 
 @router.post(

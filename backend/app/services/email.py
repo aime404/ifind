@@ -1,7 +1,7 @@
 """Email service using aiosmtplib for asynchronous transactional email delivery.
 
-Supports password reset, email change verification, and notification emails
-in English, French, and Kinyarwanda.
+Supports password reset, email change verification, security notices,
+and smart match alerts in English, French, and Kinyarwanda.
 """
 
 import logging
@@ -28,6 +28,21 @@ EMAIL_SUBJECTS = {
         "en": "iFind — Email Change Request Notification",
         "fr": "iFind — Notification de demande de changement d'e-mail",
         "rw": "iFind — Kumenyeshwa ubusabe bwo guhindura imeri",
+    },
+    "match_found": {
+        "en": "iFind — Strong Match Found for Your Report!",
+        "fr": "iFind — Correspondance trouvée pour votre signalement !",
+        "rw": "iFind — Hagaragaye ikintu gihuye n'icyo mwatangaje!",
+    },
+    "match_confirmed": {
+        "en": "iFind — Match Confirmed by Counterpart!",
+        "fr": "iFind — Correspondance confirmée par l'autre utilisateur !",
+        "rw": "iFind — Uwashyizeho ikindi kintu yemeje ko bihuye!",
+    },
+    "match_rejected": {
+        "en": "iFind — Match Rejected",
+        "fr": "iFind — Correspondance rejetée",
+        "rw": "iFind — Ubufatanye ntibwemewe",
     },
 }
 
@@ -168,6 +183,113 @@ async def send_email_change_notice(to_email: str, new_email: str, lang: str = "e
             f"Hello,\n\n"
             f"A request was made to change your iFind account email address to '{new_email}'.\n"
             f"If you did not initiate this request, please log in and secure your account immediately.\n\n"
+            f"The iFind Team"
+        )
+
+    return await send_email(to_email, subject, text)
+
+
+async def send_match_found_email(
+    to_email: str,
+    recipient_name: str,
+    item_name: str,
+    match_score: float,
+    lang: str = "en",
+) -> bool:
+    """Send notification when a strong match is identified."""
+    lang = lang if lang in ("en", "fr", "rw") else "en"
+    subject = EMAIL_SUBJECTS["match_found"][lang]
+    pct = int(match_score * 100)
+
+    if lang == "fr":
+        text = (
+            f"Bonjour {recipient_name},\n\n"
+            f"Une forte correspondance ({pct} %) a été trouvée pour votre objet '{item_name}'.\n"
+            f"Connectez-vous à iFind pour consulter les détails et entamer la vérification dans le chat.\n\n"
+            f"L'équipe iFind"
+        )
+    elif lang == "rw":
+        text = (
+            f"Muraho {recipient_name},\n\n"
+            f"Hagaragaye ikintu gihuye ku kigero cya {pct}% n'ikintu mwatanze cyitwa '{item_name}'.\n"
+            f"Koresha iFind urebe amakuru yacyo ndetse utangire ibiganiro byo kugenzura.\n\n"
+            f"Ikipe ya iFind"
+        )
+    else:
+        text = (
+            f"Hello {recipient_name},\n\n"
+            f"A strong match ({pct}% confidence) was found for your reported item '{item_name}'.\n"
+            f"Log in to iFind to review the item side-by-side and arrange recovery in chat.\n\n"
+            f"The iFind Team"
+        )
+
+    return await send_email(to_email, subject, text)
+
+
+async def send_match_confirmed_email(
+    to_email: str,
+    recipient_name: str,
+    item_name: str,
+    lang: str = "en",
+) -> bool:
+    """Send notification when a match is confirmed by the other party."""
+    lang = lang if lang in ("en", "fr", "rw") else "en"
+    subject = EMAIL_SUBJECTS["match_confirmed"][lang]
+
+    if lang == "fr":
+        text = (
+            f"Bonjour {recipient_name},\n\n"
+            f"La correspondance concernant '{item_name}' a été confirmée !\n"
+            f"Vous pouvez maintenant finaliser la remise de l'objet et marquer le signalement comme résolu.\n\n"
+            f"L'équipe iFind"
+        )
+    elif lang == "rw":
+        text = (
+            f"Muraho {recipient_name},\n\n"
+            f"Ubufatanye ku kintu '{item_name}' bwemejwe!\n"
+            f"Ubu mushobora guhererekanya ikintu no kwemeza ko cyakemutse.\n\n"
+            f"Ikipe ya iFind"
+        )
+    else:
+        text = (
+            f"Hello {recipient_name},\n\n"
+            f"The match for '{item_name}' has been confirmed by the other party!\n"
+            f"You can now complete the item handover and mark your report as resolved.\n\n"
+            f"The iFind Team"
+        )
+
+    return await send_email(to_email, subject, text)
+
+
+async def send_match_rejected_email(
+    to_email: str,
+    recipient_name: str,
+    item_name: str,
+    lang: str = "en",
+) -> bool:
+    """Send notification when a match is rejected."""
+    lang = lang if lang in ("en", "fr", "rw") else "en"
+    subject = EMAIL_SUBJECTS["match_rejected"][lang]
+
+    if lang == "fr":
+        text = (
+            f"Bonjour {recipient_name},\n\n"
+            f"La correspondance concernant '{item_name}' a été rejetée.\n"
+            f"Votre signalement est de nouveau actif dans la recherche de correspondances.\n\n"
+            f"L'équipe iFind"
+        )
+    elif lang == "rw":
+        text = (
+            f"Muraho {recipient_name},\n\n"
+            f"Ubufatanye ku kintu '{item_name}' ntibwemejwe.\n"
+            f"Icyo mwatangaje kigarutse muri gahunda yo gushakisha ikindi gihuye nacyo.\n\n"
+            f"Ikipe ya iFind"
+        )
+    else:
+        text = (
+            f"Hello {recipient_name},\n\n"
+            f"The potential match for '{item_name}' was rejected.\n"
+            f"Your report remains active and will continue to be matched against new reports.\n\n"
             f"The iFind Team"
         )
 
