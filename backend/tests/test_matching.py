@@ -564,7 +564,32 @@ async def test_match_not_visible_to_non_participant(
 
 
 @pytest.mark.asyncio
-async def test_confirm_match(
+async def test_lost_owner_cannot_confirm_match(
+    client: AsyncClient,
+    test_user: User,
+    user_token: str,
+    test_user2: User,
+    user2_token: str,
+):
+    """Lost-item owner cannot confirm a match; only finder can confirm."""
+    await _create_matched_pair(client, user_token, user2_token)
+
+    list_resp = await client.get(
+        "/api/matches", headers={"Authorization": f"Bearer {user_token}"},
+    )
+    match_id = list_resp.json()["items"][0]["id"]
+
+    # User 1 (lost item owner) attempts to confirm
+    resp = await client.post(
+        f"/api/matches/{match_id}/confirm",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "ONLY_FINDER_CAN_CONFIRM"
+
+
+@pytest.mark.asyncio
+async def test_lost_owner_express_interest(
     client: AsyncClient,
     test_user: User,
     user_token: str,
@@ -573,7 +598,7 @@ async def test_confirm_match(
     db_session: AsyncSession,
     mock_email_service,
 ):
-    """POST /api/matches/{id}/confirm updates status and notifies counterpart."""
+    """Lost-item owner can express interest; match remains pending and finder is notified."""
     await _create_matched_pair(client, user_token, user2_token)
 
     list_resp = await client.get(
@@ -581,22 +606,84 @@ async def test_confirm_match(
     )
     match_id = list_resp.json()["items"][0]["id"]
 
-    # User 1 confirms
+    # User 1 (lost item owner) expresses interest
+    interest_resp = await client.post(
+        f"/api/matches/{match_id}/interest",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert interest_resp.status_code == 200
+    assert interest_resp.json()["status"] == "pending"
+
+    # Match remains pending in DB
+    match = (await db_session.execute(
+        select(Match).where(Match.id == UUID(match_id))
+    )).scalar_one()
+    assert match.status == MatchStatus.PENDING.value
+
+    # Finder (user2) receives in-app notification of interest
+    notifs = (await db_session.execute(
+        select(Notification).where(
+            Notification.user_id == test_user2.id,
+            Notification.type == "match_interest",
+        )
+    )).scalars().all()
+    assert len(notifs) >= 1
+
+    # Finder cannot resolve their report yet because match is still pending
+    found_rep_id = match.found_report_id
+    res_attempt = await client.patch(
+        f"/api/reports/{found_rep_id}",
+        json={"status": "resolved"},
+        headers={"Authorization": f"Bearer {user2_token}"},
+    )
+    assert res_attempt.status_code == 400
+    assert res_attempt.json()["detail"] == "CANNOT_RESOLVE_WITHOUT_CONFIRMED_MATCH"
+
+
+@pytest.mark.asyncio
+async def test_finder_confirm_match(
+    client: AsyncClient,
+    test_user: User,
+    user_token: str,
+    test_user2: User,
+    user2_token: str,
+    db_session: AsyncSession,
+    mock_email_service,
+):
+    """POST /api/matches/{id}/confirm by finder updates status to confirmed and notifies lost owner."""
+    await _create_matched_pair(client, user_token, user2_token)
+
+    list_resp = await client.get(
+        "/api/matches", headers={"Authorization": f"Bearer {user2_token}"},
+    )
+    match_id = list_resp.json()["items"][0]["id"]
+
+    # User 2 (finder) confirms the match
     confirm_resp = await client.post(
         f"/api/matches/{match_id}/confirm",
-        headers={"Authorization": f"Bearer {user_token}"},
+        headers={"Authorization": f"Bearer {user2_token}"},
     )
     assert confirm_resp.status_code == 200
     assert confirm_resp.json()["status"] == "confirmed"
 
-    # In-app notification created for user2 (counterpart)
+    # In-app notification created for user 1 (lost item owner)
     notifs = (await db_session.execute(
         select(Notification).where(
-            Notification.user_id == test_user2.id,
+            Notification.user_id == test_user.id,
             Notification.type == "match_confirmed",
         )
     )).scalars().all()
     assert len(notifs) >= 1
+
+    # Now that match is confirmed, report resolution is allowed
+    lost_rep_id = list_resp.json()["items"][0]["lost_report_id"]
+    res_resp = await client.patch(
+        f"/api/reports/{lost_rep_id}",
+        json={"status": "resolved"},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert res_resp.status_code == 200
+    assert res_resp.json()["status"] == "resolved"
 
 
 @pytest.mark.asyncio
@@ -612,19 +699,19 @@ async def test_confirm_already_confirmed_fails(
     await _create_matched_pair(client, user_token, user2_token)
 
     list_resp = await client.get(
-        "/api/matches", headers={"Authorization": f"Bearer {user_token}"},
+        "/api/matches", headers={"Authorization": f"Bearer {user2_token}"},
     )
     match_id = list_resp.json()["items"][0]["id"]
 
-    # First confirm
+    # First confirm by finder
     await client.post(
         f"/api/matches/{match_id}/confirm",
-        headers={"Authorization": f"Bearer {user_token}"},
+        headers={"Authorization": f"Bearer {user2_token}"},
     )
     # Second confirm should fail
     resp = await client.post(
         f"/api/matches/{match_id}/confirm",
-        headers={"Authorization": f"Bearer {user_token}"},
+        headers={"Authorization": f"Bearer {user2_token}"},
     )
     assert resp.status_code == 400
     assert resp.json()["detail"] == "MATCH_NOT_PENDING"

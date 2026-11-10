@@ -17,6 +17,7 @@ from app.schemas.match import (
 )
 from app.services.matching import (
     confirm_match,
+    express_match_interest,
     get_match_by_id,
     list_user_matches,
     reject_match,
@@ -92,9 +93,30 @@ async def get_match_endpoint(
 
 
 @router.post(
+    "/{id}/interest",
+    response_model=MatchResponse,
+    summary="Express interest in a pending match (lost report owner)",
+)
+async def express_match_interest_endpoint(
+    id: UUID,
+    background_tasks: BackgroundTasks = BackgroundTasks(),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Lost-item owner expresses interest in a match without confirming it."""
+    match = await express_match_interest(
+        db,
+        match_id=id,
+        user=current_user,
+        background_tasks=background_tasks,
+    )
+    return _format_match(match)
+
+
+@router.post(
     "/{id}/confirm",
     response_model=MatchResponse,
-    summary="Confirm a pending match",
+    summary="Confirm a pending match (finder only)",
 )
 async def confirm_match_endpoint(
     id: UUID,

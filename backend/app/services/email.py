@@ -39,6 +39,11 @@ EMAIL_SUBJECTS = {
         "fr": "iFind — Correspondance confirmée par l'autre utilisateur !",
         "rw": "iFind — Uwashyizeho ikindi kintu yemeje ko bihuye!",
     },
+    "match_interest": {
+        "en": "iFind — Someone Expressed Interest in Your Found Item!",
+        "fr": "iFind — Un utilisateur a manifesté son intérêt pour votre objet trouvé !",
+        "rw": "iFind — Hari uwagaragaje ko ikintu mwatoraguye cyaba ari icye!",
+    },
     "match_rejected": {
         "en": "iFind — Match Rejected",
         "fr": "iFind — Correspondance rejetée",
@@ -255,6 +260,41 @@ async def send_match_confirmed_email(
             f"Hello {recipient_name},\n\n"
             f"The match for '{item_name}' has been confirmed by the other party!\n"
             f"You can now complete the item handover and mark your report as resolved.\n\n"
+            f"The iFind Team"
+        )
+
+    return await send_email(to_email, subject, text)
+
+
+async def send_match_interest_email(
+    to_email: str,
+    recipient_name: str,
+    item_name: str,
+    lang: str = "en",
+) -> bool:
+    """Send notification when a lost-item owner expresses interest in a found item."""
+    lang = lang if lang in ("en", "fr", "rw") else "en"
+    subject = EMAIL_SUBJECTS["match_interest"][lang]
+
+    if lang == "fr":
+        text = (
+            f"Bonjour {recipient_name},\n\n"
+            f"Un utilisateur a indiqué que l'objet trouvé '{item_name}' pourrait lui appartenir.\n"
+            f"Veuillez vous connecter à iFind pour échanger dans le chat et vérifier la correspondance.\n\n"
+            f"L'équipe iFind"
+        )
+    elif lang == "rw":
+        text = (
+            f"Muraho {recipient_name},\n\n"
+            f"Hari uwagaragaje ko ikintu mwatoraguye cyitwa '{item_name}' gishobora kuba icye.\n"
+            f"Mwareba ubutumwa muri iFind mukaganira mu buryo bw'ibiganiro (chat) kugira ngo mubigenzure.\n\n"
+            f"Ikipe ya iFind"
+        )
+    else:
+        text = (
+            f"Hello {recipient_name},\n\n"
+            f"A user has expressed interest in your found item '{item_name}', believing it might be theirs.\n"
+            f"Please log in to iFind to verify ownership in chat.\n\n"
             f"The iFind Team"
         )
 

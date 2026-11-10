@@ -179,12 +179,20 @@ def mock_email_service(monkeypatch):
         })
         return True
 
+    async def fake_send_match_interest(to_email, recipient_name, item_name, lang="en"):
+        sent_emails.append({
+            "to": to_email, "type": "match_interest", "item": item_name, "lang": lang,
+        })
+        return True
+
     monkeypatch.setattr("app.services.email.send_match_found_email", fake_send_match_found)
     monkeypatch.setattr("app.services.email.send_match_confirmed_email", fake_send_match_confirmed)
     monkeypatch.setattr("app.services.email.send_match_rejected_email", fake_send_match_rejected)
+    monkeypatch.setattr("app.services.email.send_match_interest_email", fake_send_match_interest)
     monkeypatch.setattr("app.services.matching.send_match_found_email", fake_send_match_found)
     monkeypatch.setattr("app.services.matching.send_match_confirmed_email", fake_send_match_confirmed)
     monkeypatch.setattr("app.services.matching.send_match_rejected_email", fake_send_match_rejected)
+    monkeypatch.setattr("app.services.matching.send_match_interest_email", fake_send_match_interest)
     return sent_emails
 
 

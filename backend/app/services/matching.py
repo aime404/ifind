@@ -23,6 +23,7 @@ from app.services.audit import write_audit_log
 from app.services.email import (
     send_match_confirmed_email,
     send_match_found_email,
+    send_match_interest_email,
     send_match_rejected_email,
 )
 from app.services.notification import create_notification
@@ -398,7 +399,11 @@ async def confirm_match(
     user: User,
     background_tasks: BackgroundTasks | None = None,
 ) -> Match:
-    """Confirm a pending match, notifying the counterpart user."""
+    """Confirm a pending match, notifying the counterpart user.
+
+    A match becomes 'confirmed' ONLY when the FOUND report's owner (or admin) confirms it.
+    The lost-item owner cannot confirm the match directly.
+    """
     match = await get_match_by_id(db, match_id, user=user)
 
     if match.status != MatchStatus.PENDING.value:
@@ -407,25 +412,30 @@ async def confirm_match(
             detail="MATCH_NOT_PENDING",
         )
 
+    # Restriction: only the FOUND report's owner or an admin can confirm
+    is_finder = user.id == match.found_report.user_id
+    is_admin = user.role == UserRole.ADMIN.value
+    if not (is_finder or is_admin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="ONLY_FINDER_CAN_CONFIRM",
+        )
+
     before_state = {"status": match.status}
     match.status = MatchStatus.CONFIRMED.value
     after_state = {"status": match.status}
 
-    # Identify counterpart user
-    if user.id == match.lost_report.user_id:
-        other_user = match.found_report.user
-        item_name = match.lost_report.name
-    else:
-        other_user = match.lost_report.user
-        item_name = match.found_report.name
+    # Identify counterpart user (the lost report owner)
+    other_user = match.lost_report.user
+    item_name = match.found_report.name
 
-    # Create notification for other user
+    # Create notification for lost report owner
     await create_notification(
         db,
         user_id=other_user.id,
         type="match_confirmed",
         title_key="notification.match_confirmed",
-        payload={"match_id": str(match.id)},
+        payload={"match_id": str(match.id), "report_id": str(match.lost_report_id)},
     )
 
     # Send email notification
@@ -446,6 +456,74 @@ async def confirm_match(
         entity_id=match.id,
         before=before_state,
         after=after_state,
+    )
+
+    await db.commit()
+    await db.refresh(match)
+    return match
+
+
+async def express_match_interest(
+    db: AsyncSession,
+    *,
+    match_id: UUID,
+    user: User,
+    background_tasks: BackgroundTasks | None = None,
+) -> Match:
+    """Lost-item owner expresses interest in a match.
+
+    Does NOT confirm the match (match stays PENDING).
+    Notifies the finder that the lost-item owner believes this may be their item.
+    """
+    match = await get_match_by_id(db, match_id, user=user)
+
+    if match.status != MatchStatus.PENDING.value:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="MATCH_NOT_PENDING",
+        )
+
+    # Only lost report owner (or admin) can express interest
+    is_lost_owner = user.id == match.lost_report.user_id
+    is_admin = user.role == UserRole.ADMIN.value
+    if not (is_lost_owner or is_admin):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="FINDER_SHOULD_CONFIRM_MATCH",
+        )
+
+    # Notify finder
+    finder = match.found_report.user
+    item_name = match.found_report.name
+
+    await create_notification(
+        db,
+        user_id=finder.id,
+        type="match_interest",
+        title_key="notification.match_interest",
+        payload={
+            "match_id": str(match.id),
+            "report_id": str(match.found_report_id),
+            "lost_report_id": str(match.lost_report_id),
+        },
+    )
+
+    if background_tasks and finder.email_notifications_enabled:
+        background_tasks.add_task(
+            send_match_interest_email,
+            finder.email,
+            finder.full_name,
+            item_name,
+            finder.preferred_language,
+        )
+
+    await write_audit_log(
+        db,
+        actor_id=user.id,
+        action="match.interest_expressed",
+        entity_type="match",
+        entity_id=match.id,
+        after={"match_id": str(match.id), "status": match.status},
     )
 
     await db.commit()
