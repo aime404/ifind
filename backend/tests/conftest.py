@@ -104,6 +104,21 @@ def reset_rate_limiter():
         limiter.reset()
     except Exception:
         pass
+    try:
+        from app.services.chat_manager import chat_rate_limiter
+        chat_rate_limiter.reset_all()
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def override_async_session_factory(monkeypatch):
+    """Ensure all components using async_session_factory use the test session factory."""
+    monkeypatch.setattr("app.database.async_session_factory", test_session_factory)
+    try:
+        monkeypatch.setattr("app.routers.chat.async_session_factory", test_session_factory)
+    except Exception:
+        pass
 
 
 @pytest.fixture(autouse=True)
@@ -268,6 +283,22 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
+
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def sync_client(db_session: AsyncSession):
+    """Synchronous test client supporting WebSocket connections."""
+    from starlette.testclient import TestClient
+
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    with TestClient(app) as tc:
+        yield tc
 
     app.dependency_overrides.clear()
 
