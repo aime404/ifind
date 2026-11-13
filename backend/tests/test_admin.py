@@ -1,0 +1,611 @@
+"""Tests for Phase 6 — Admin backend.
+
+Coverage:
+- Role checks: 401 for unauthenticated, 403 for normal users on every endpoint
+- Stats and system info
+- Reports: list, detail, moderation, status change (reason required), delete
+- Matches: list, detail, admin confirm/reject (reason required), audit row written
+- Users: list, detail, deactivate/reactivate, role promote/demote
+- Self-demotion guard, last-admin guard
+- Audit log: list, filters, CSV export (formula injection escaping)
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime, timezone
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.audit_log import AuditLog
+from app.models.match import Match, MatchStatus
+from app.models.report import ModerationState, Report, ReportStatus, ReportType
+from app.models.user import User, UserRole
+from app.security import create_access_token, hash_password
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def _make_user(db: AsyncSession, *, email: str, role: str = "user", is_active: bool = True) -> User:
+    u = User(
+        id=uuid4(),
+        email=email,
+        password_hash=hash_password("Pass1234"),
+        full_name=f"User {email}",
+        role=role,
+        is_active=is_active,
+        token_version=0,
+    )
+    db.add(u)
+    await db.commit()
+    await db.refresh(u)
+    return u
+
+
+async def _make_report(
+    db: AsyncSession,
+    *,
+    user: User,
+    name: str = "My item",
+    type: str = "lost",
+    status: str = "submitted",
+    moderation_state: str = "visible",
+) -> Report:
+    r = Report(
+        id=uuid4(),
+        user_id=user.id,
+        type=type,
+        name=name,
+        description="A description",
+        category="phone",
+        location="Library",
+        event_date=date.today(),
+        status=status,
+        moderation_state=moderation_state,
+    )
+    db.add(r)
+    await db.commit()
+    await db.refresh(r)
+    return r
+
+
+async def _make_match(
+    db: AsyncSession, *, lost_report: Report, found_report: Report, status: str = "pending"
+) -> Match:
+    m = Match(
+        id=uuid4(),
+        lost_report_id=lost_report.id,
+        found_report_id=found_report.id,
+        score=0.85,
+        text_score=0.80,
+        status=status,
+    )
+    db.add(m)
+    await db.commit()
+    await db.refresh(m)
+    return m
+
+
+async def _count_audit_logs(db: AsyncSession, *, action: str) -> int:
+    from sqlalchemy import func, select
+    result = await db.execute(
+        select(func.count()).select_from(AuditLog).where(AuditLog.action == action)
+    )
+    return result.scalar() or 0
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+@pytest_asyncio.fixture
+async def admin(db_session: AsyncSession) -> User:
+    return await _make_user(db_session, email="admin_p6@test.com", role="admin")
+
+
+@pytest_asyncio.fixture
+def admin_tok(admin: User) -> str:
+    return create_access_token(admin.id, admin.role, admin.token_version)
+
+
+@pytest_asyncio.fixture
+async def regular(db_session: AsyncSession) -> User:
+    return await _make_user(db_session, email="regular_p6@test.com", role="user")
+
+
+@pytest_asyncio.fixture
+def regular_tok(regular: User) -> str:
+    return create_access_token(regular.id, regular.role, regular.token_version)
+
+
+@pytest_asyncio.fixture
+async def another_user(db_session: AsyncSession) -> User:
+    return await _make_user(db_session, email="another_p6@test.com", role="user")
+
+
+# ---------------------------------------------------------------------------
+# Auth / role guard tests (sample endpoints)
+# ---------------------------------------------------------------------------
+
+GUARDED_ENDPOINTS = [
+    ("GET", "/api/admin/stats"),
+    ("GET", "/api/admin/system"),
+    ("GET", "/api/admin/reports"),
+    ("GET", "/api/admin/matches"),
+    ("GET", "/api/admin/users"),
+    ("GET", "/api/admin/audit-logs"),
+]
+
+
+@pytest.mark.parametrize("method,path", GUARDED_ENDPOINTS)
+async def test_admin_endpoints_require_auth(client: AsyncClient, method: str, path: str):
+    resp = await client.request(method, path)
+    assert resp.status_code == 401
+
+
+@pytest.mark.parametrize("method,path", GUARDED_ENDPOINTS)
+async def test_admin_endpoints_require_admin_role(
+    client: AsyncClient, regular_tok: str, method: str, path: str
+):
+    resp = await client.request(method, path, headers=_auth(regular_tok))
+    assert resp.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Stats
+# ---------------------------------------------------------------------------
+
+async def test_stats_ok(client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User):
+    # Create a report to make stats non-trivial
+    await _make_report(db_session, user=admin)
+    resp = await client.get("/api/admin/stats", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "total_users" in data
+    assert "reports_by_type" in data
+    assert "active_matches" in data
+    assert "resolved_rate" in data
+    assert "reports_per_day" in data
+    assert "reports_by_category" in data
+    assert "match_outcomes" in data
+
+
+# ---------------------------------------------------------------------------
+# System info
+# ---------------------------------------------------------------------------
+
+async def test_system_info(client: AsyncClient, admin_tok: str):
+    resp = await client.get("/api/admin/system", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "match_threshold" in data
+    assert "notification_counts" in data
+    assert "total" in data["notification_counts"]
+    assert "unread" in data["notification_counts"]
+    assert "email_sent" in data["notification_counts"]
+    assert "smtp_configured" in data
+    assert isinstance(data["smtp_configured"], bool)
+    # Must never expose credentials
+    body_text = resp.text
+    assert "SMTP_APP_PASSWORD" not in body_text
+    assert "JWT_SECRET" not in body_text
+
+
+# ---------------------------------------------------------------------------
+# Reports admin
+# ---------------------------------------------------------------------------
+
+async def test_admin_list_reports(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    await _make_report(db_session, user=admin, name="Laptop")
+    resp = await client.get("/api/admin/reports", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total"] >= 1
+    assert isinstance(data["items"], list)
+
+
+async def test_admin_list_reports_filter_type(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    await _make_report(db_session, user=admin, name="Found Watch", type="found")
+    resp = await client.get("/api/admin/reports?type=found", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    for item in resp.json()["items"]:
+        assert item["type"] == "found"
+
+
+async def test_admin_get_report(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    report = await _make_report(db_session, user=admin, name="Backpack")
+    resp = await client.get(f"/api/admin/reports/{report.id}", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "Backpack"
+
+
+async def test_admin_hide_report_writes_audit(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    report = await _make_report(db_session, user=admin)
+    resp = await client.patch(
+        f"/api/admin/reports/{report.id}/moderation",
+        json={"state": "hidden", "reason": "Spam content"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["moderation_state"] == "hidden"
+    n = await _count_audit_logs(db_session, action="report.moderation.hidden")
+    assert n >= 1
+
+
+async def test_admin_flag_report(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    report = await _make_report(db_session, user=admin)
+    resp = await client.patch(
+        f"/api/admin/reports/{report.id}/moderation",
+        json={"state": "flagged"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["moderation_state"] == "flagged"
+
+
+async def test_admin_restore_report(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    report = await _make_report(db_session, user=admin, moderation_state="hidden")
+    resp = await client.patch(
+        f"/api/admin/reports/{report.id}/moderation",
+        json={"state": "visible"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["moderation_state"] == "visible"
+
+
+async def test_admin_status_change_requires_reason(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    report = await _make_report(db_session, user=admin)
+    resp = await client.patch(
+        f"/api/admin/reports/{report.id}/status",
+        json={"status": "under_review", "reason": ""},
+        headers=_auth(admin_tok),
+    )
+    # Empty reason should be rejected
+    assert resp.status_code in (400, 422)
+
+
+async def test_admin_status_change_ok_with_reason(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    report = await _make_report(db_session, user=admin)
+    resp = await client.patch(
+        f"/api/admin/reports/{report.id}/status",
+        json={"status": "under_review", "reason": "Needs review"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "under_review"
+    n = await _count_audit_logs(db_session, action="report.admin_status_change")
+    assert n >= 1
+
+
+async def test_admin_delete_report(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    report = await _make_report(db_session, user=admin)
+    resp = await client.delete(f"/api/admin/reports/{report.id}", headers=_auth(admin_tok))
+    assert resp.status_code == 204
+    # Confirm it's gone
+    resp2 = await client.get(f"/api/admin/reports/{report.id}", headers=_auth(admin_tok))
+    assert resp2.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Matches admin
+# ---------------------------------------------------------------------------
+
+async def test_admin_list_matches(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User, another_user: User
+):
+    r1 = await _make_report(db_session, user=admin, type="lost")
+    r2 = await _make_report(db_session, user=another_user, type="found")
+    await _make_match(db_session, lost_report=r1, found_report=r2)
+    resp = await client.get("/api/admin/matches", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total"] >= 1
+    # Items include score
+    for item in data["items"]:
+        assert "score" in item
+
+
+async def test_admin_get_match_detail(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User, another_user: User
+):
+    r1 = await _make_report(db_session, user=admin, type="lost")
+    r2 = await _make_report(db_session, user=another_user, type="found")
+    m = await _make_match(db_session, lost_report=r1, found_report=r2)
+    resp = await client.get(f"/api/admin/matches/{m.id}", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["lost_report"] is not None
+    assert data["found_report"] is not None
+
+
+async def test_admin_confirm_match_requires_reason(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User, another_user: User
+):
+    r1 = await _make_report(db_session, user=admin, type="lost")
+    r2 = await _make_report(db_session, user=another_user, type="found")
+    m = await _make_match(db_session, lost_report=r1, found_report=r2)
+    resp = await client.post(
+        f"/api/admin/matches/{m.id}/confirm",
+        json={"reason": ""},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code in (400, 422)
+
+
+async def test_admin_confirm_match_writes_audit(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User, another_user: User
+):
+    r1 = await _make_report(db_session, user=admin, type="lost")
+    r2 = await _make_report(db_session, user=another_user, type="found")
+    m = await _make_match(db_session, lost_report=r1, found_report=r2)
+    resp = await client.post(
+        f"/api/admin/matches/{m.id}/confirm",
+        json={"reason": "Verified by admin"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "confirmed"
+    n = await _count_audit_logs(db_session, action="match.admin_confirmed")
+    assert n >= 1
+
+
+async def test_admin_reject_match_requires_reason(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User, another_user: User
+):
+    r1 = await _make_report(db_session, user=admin, type="lost")
+    r2 = await _make_report(db_session, user=another_user, type="found")
+    m = await _make_match(db_session, lost_report=r1, found_report=r2)
+    resp = await client.post(
+        f"/api/admin/matches/{m.id}/reject",
+        json={"reason": ""},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code in (400, 422)
+
+
+async def test_admin_reject_match_writes_audit(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User, another_user: User
+):
+    r1 = await _make_report(db_session, user=admin, type="lost")
+    r2 = await _make_report(db_session, user=another_user, type="found")
+    m = await _make_match(db_session, lost_report=r1, found_report=r2)
+    resp = await client.post(
+        f"/api/admin/matches/{m.id}/reject",
+        json={"reason": "False match"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "rejected"
+    n = await _count_audit_logs(db_session, action="match.admin_rejected")
+    assert n >= 1
+
+
+# ---------------------------------------------------------------------------
+# Users admin
+# ---------------------------------------------------------------------------
+
+async def test_admin_list_users(client: AsyncClient, admin_tok: str, another_user: User):
+    resp = await client.get("/api/admin/users", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total"] >= 1
+    # Must never include passwords
+    for item in data["items"]:
+        assert "password_hash" not in item
+
+
+async def test_admin_search_users(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession
+):
+    await _make_user(db_session, email="findme_unique@test.com")
+    resp = await client.get("/api/admin/users?q=findme_unique", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    assert resp.json()["total"] >= 1
+
+
+async def test_admin_view_user_no_passwords(
+    client: AsyncClient, admin_tok: str, another_user: User
+):
+    resp = await client.get(f"/api/admin/users/{another_user.id}", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    body = resp.text
+    assert "password_hash" not in body
+    assert "code_hash" not in body
+
+
+async def test_admin_deactivate_user_writes_audit(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User, another_user: User
+):
+    resp = await client.patch(
+        f"/api/admin/users/{another_user.id}/deactivate",
+        json={"reason": "Policy violation"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["is_active"] is False
+    n = await _count_audit_logs(db_session, action="user.deactivated")
+    assert n >= 1
+
+
+async def test_admin_reactivate_user(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    target = await _make_user(db_session, email="inactive@test.com", is_active=False)
+    resp = await client.patch(
+        f"/api/admin/users/{target.id}/reactivate",
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["is_active"] is True
+
+
+async def test_admin_cannot_deactivate_self(
+    client: AsyncClient, admin_tok: str, admin: User
+):
+    resp = await client.patch(
+        f"/api/admin/users/{admin.id}/deactivate",
+        json={},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 400
+    assert "SELF" in resp.json()["detail"]
+
+
+async def test_cannot_deactivate_last_admin(
+    db_session: AsyncSession, admin: User
+):
+    """When only one active admin exists in the system, deactivating them must fail."""
+    from app.services.admin import admin_deactivate_user
+    dummy_actor = User(id=uuid4(), email="actor@test.com", role="admin")
+    with pytest.raises(Exception) as exc_info:
+        await admin_deactivate_user(db_session, actor=dummy_actor, user_id=admin.id)
+    assert "LAST_ADMIN" in str(exc_info.value.detail)
+
+
+async def test_admin_promote_user(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User, another_user: User
+):
+    resp = await client.patch(
+        f"/api/admin/users/{another_user.id}/role",
+        json={"role": "admin"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["role"] == "admin"
+
+
+async def test_admin_cannot_change_own_role(
+    client: AsyncClient, admin_tok: str, admin: User
+):
+    resp = await client.patch(
+        f"/api/admin/users/{admin.id}/role",
+        json={"role": "user"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 400
+    assert "OWN_ROLE" in resp.json()["detail"]
+
+
+async def test_cannot_demote_last_admin(
+    db_session: AsyncSession, admin: User
+):
+    """The last active admin cannot be demoted."""
+    from app.services.admin import admin_set_user_role
+    dummy_actor = User(id=uuid4(), email="actor@test.com", role="admin")
+    with pytest.raises(Exception) as exc_info:
+        await admin_set_user_role(db_session, actor=dummy_actor, user_id=admin.id, new_role="user")
+    assert "LAST_ADMIN" in str(exc_info.value.detail)
+
+
+# ---------------------------------------------------------------------------
+# Audit logs
+# ---------------------------------------------------------------------------
+
+async def test_audit_log_list(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    # Create a report to generate an audit event (via moderation)
+    report = await _make_report(db_session, user=admin)
+    await client.patch(
+        f"/api/admin/reports/{report.id}/moderation",
+        json={"state": "flagged", "reason": "test"},
+        headers=_auth(admin_tok),
+    )
+    resp = await client.get("/api/admin/audit-logs", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert isinstance(data["items"], list)
+    assert data["total"] >= 1
+    # Each entry has required fields
+    for entry in data["items"]:
+        assert "action" in entry
+        assert "entity_type" in entry
+        assert "created_at" in entry
+
+
+async def test_audit_log_filter_by_action(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    report = await _make_report(db_session, user=admin)
+    await client.patch(
+        f"/api/admin/reports/{report.id}/moderation",
+        json={"state": "hidden"},
+        headers=_auth(admin_tok),
+    )
+    resp = await client.get(
+        "/api/admin/audit-logs?action=report.moderation.hidden",
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 200
+    for entry in resp.json()["items"]:
+        assert "hidden" in entry["action"]
+
+
+async def test_audit_log_csv_export(
+    client: AsyncClient, admin_tok: str, db_session: AsyncSession, admin: User
+):
+    report = await _make_report(db_session, user=admin)
+    await client.patch(
+        f"/api/admin/reports/{report.id}/moderation",
+        json={"state": "flagged"},
+        headers=_auth(admin_tok),
+    )
+    resp = await client.get("/api/admin/audit-logs/export", headers=_auth(admin_tok))
+    assert resp.status_code == 200
+    assert "text/csv" in resp.headers["content-type"]
+    csv_text = resp.text
+    # Must have CSV header row
+    assert "action" in csv_text
+    assert "entity_type" in csv_text
+
+
+async def test_audit_csv_formula_injection_escape():
+    """CSV cells starting with = or + must be prefixed with ' to prevent formula injection."""
+    from app.services.admin import _csv_cell
+    assert _csv_cell("=cmd|' /C calc'!A0").startswith("'")
+    assert _csv_cell("+1234").startswith("'")
+    assert _csv_cell("-1234").startswith("'")
+    assert _csv_cell("@SUM(A1)").startswith("'")
+    # Safe values must be unchanged
+    assert _csv_cell("normal text") == "normal text"
+    assert _csv_cell("123") == "123"
+    assert _csv_cell(None) == ""
+
+
+async def test_audit_log_unauthenticated(client: AsyncClient):
+    resp = await client.get("/api/admin/audit-logs")
+    assert resp.status_code == 401
+
+
+async def test_audit_log_forbidden_for_user(client: AsyncClient, regular_tok: str):
+    resp = await client.get("/api/admin/audit-logs", headers=_auth(regular_tok))
+    assert resp.status_code == 403
