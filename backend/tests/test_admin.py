@@ -609,3 +609,147 @@ async def test_audit_log_unauthenticated(client: AsyncClient):
 async def test_audit_log_forbidden_for_user(client: AsyncClient, regular_tok: str):
     resp = await client.get("/api/admin/audit-logs", headers=_auth(regular_tok))
     assert resp.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Item 5: Report Deletion Cascades & Cloudinary Cleanup
+# ---------------------------------------------------------------------------
+
+async def test_admin_delete_report_cascades_dependencies_and_image(
+    client: AsyncClient,
+    admin_tok: str,
+    db_session: AsyncSession,
+    admin: User,
+    another_user: User,
+    mock_cloudinary: dict,
+):
+    from app.models.conversation import Conversation
+    from app.models.message import Message
+    from app.models.notification import Notification
+    from sqlalchemy import select
+
+    # 1. Setup mock cloudinary asset
+    fake_pub_id = "test_pub_admin_del"
+    mock_cloudinary[fake_pub_id] = b"image_data"
+
+    # 2. Create reports
+    lost_rep = await _make_report(db_session, user=admin, type="lost", name="MacBook Pro")
+    lost_rep.image_public_id = fake_pub_id
+    db_session.add(lost_rep)
+    await db_session.commit()
+
+    found_rep = await _make_report(db_session, user=another_user, type="found", name="Found MacBook")
+
+    # 3. Create match
+    match = await _make_match(db_session, lost_report=lost_rep, found_report=found_rep)
+
+    # 4. Create conversation & message
+    conv = Conversation(id=uuid4(), match_id=match.id)
+    db_session.add(conv)
+    await db_session.commit()
+
+    msg = Message(id=uuid4(), conversation_id=conv.id, sender_id=admin.id, body="Hello finder!")
+    db_session.add(msg)
+
+    # 5. Create notification referencing match & report
+    notif = Notification(
+        id=uuid4(),
+        user_id=another_user.id,
+        type="match_found",
+        title_key="notification.match_found",
+        payload={"match_id": str(match.id), "report_id": str(lost_rep.id)},
+    )
+    db_session.add(notif)
+    await db_session.commit()
+
+    # 6. Admin deletes the lost report
+    resp = await client.delete(f"/api/admin/reports/{lost_rep.id}", headers=_auth(admin_tok))
+    assert resp.status_code == 204
+
+    # 7. Verify all dependent rows and Cloudinary image are purged
+    # Cloudinary image destroyed
+    assert fake_pub_id not in mock_cloudinary
+
+    # Report is gone
+    rep_in_db = (await db_session.execute(select(Report).where(Report.id == lost_rep.id))).scalar_one_or_none()
+    assert rep_in_db is None
+
+    # Match is gone
+    m_in_db = (await db_session.execute(select(Match).where(Match.id == match.id))).scalar_one_or_none()
+    assert m_in_db is None
+
+    # Conversation is gone
+    c_in_db = (await db_session.execute(select(Conversation).where(Conversation.id == conv.id))).scalar_one_or_none()
+    assert c_in_db is None
+
+    # Message is gone
+    msg_in_db = (await db_session.execute(select(Message).where(Message.id == msg.id))).scalar_one_or_none()
+    assert msg_in_db is None
+
+    # Notification is gone
+    n_in_db = (await db_session.execute(select(Notification).where(Notification.id == notif.id))).scalar_one_or_none()
+    assert n_in_db is None
+
+    # Audit log recorded
+    audit_count = await _count_audit_logs(db_session, action="report.deleted")
+    assert audit_count >= 1
+
+
+# ---------------------------------------------------------------------------
+# Item 6: Guard against Reactivating / Changing Role of Deleted Account
+# ---------------------------------------------------------------------------
+
+async def test_admin_cannot_reactivate_deleted_user(
+    client: AsyncClient,
+    admin_tok: str,
+    db_session: AsyncSession,
+):
+    del_user = await _make_user(db_session, email="deleted_user@test.com", is_active=False)
+    del_user.deleted_at = datetime.now(timezone.utc)
+    db_session.add(del_user)
+    await db_session.commit()
+
+    resp = await client.patch(
+        f"/api/admin/users/{del_user.id}/reactivate",
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 400
+    assert "DELETED" in resp.json()["detail"]
+
+
+async def test_admin_cannot_change_role_of_deleted_user(
+    client: AsyncClient,
+    admin_tok: str,
+    db_session: AsyncSession,
+):
+    del_user = await _make_user(db_session, email="deleted_user_role@test.com", is_active=False)
+    del_user.deleted_at = datetime.now(timezone.utc)
+    db_session.add(del_user)
+    await db_session.commit()
+
+    resp = await client.patch(
+        f"/api/admin/users/{del_user.id}/role",
+        json={"role": "admin"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 400
+    assert "DELETED" in resp.json()["detail"]
+
+
+async def test_admin_cannot_deactivate_deleted_user(
+    client: AsyncClient,
+    admin_tok: str,
+    db_session: AsyncSession,
+):
+    del_user = await _make_user(db_session, email="deleted_user_deact@test.com", is_active=False)
+    del_user.deleted_at = datetime.now(timezone.utc)
+    db_session.add(del_user)
+    await db_session.commit()
+
+    resp = await client.patch(
+        f"/api/admin/users/{del_user.id}/deactivate",
+        json={"reason": "attempt on deleted"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 400
+    assert "DELETED" in resp.json()["detail"]

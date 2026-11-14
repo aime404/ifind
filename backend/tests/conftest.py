@@ -66,6 +66,10 @@ def check_test_db_safety(test_url: str | None, main_url: str | None, direct_url:
                 raise
 
 
+USE_SQLITE = os.environ.get("USE_SQLITE", "").lower() in ("1", "true", "yes")
+if USE_SQLITE:
+    TEST_DB_URL = None
+
 # Execute safety check immediately upon test session import
 check_test_db_safety(TEST_DB_URL, PRIMARY_DB_URL, PRIMARY_DIRECT_URL)
 
@@ -221,12 +225,20 @@ if _is_postgres:
         pool_pre_ping=True,
     )
 else:
+    from sqlalchemy import event
+
     test_engine = create_async_engine(
         "sqlite+aiosqlite://",
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
         echo=False,
     )
+
+    @event.listens_for(test_engine.sync_engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 test_session_factory = async_sessionmaker(
     test_engine, class_=AsyncSession, expire_on_commit=False
@@ -248,10 +260,10 @@ CLEANUP_TABLES = [
     "audit_logs",
     "messages",
     "conversations",
+    "matches",
     "notifications",
     "email_change_requests",
     "password_reset_tokens",
-    "matches",
     "reports",
     "users",
 ]
@@ -261,11 +273,11 @@ CLEANUP_TABLES = [
 async def db_session() -> AsyncGenerator[AsyncSession, None]:
     """Yield an active session, cleaning table contents between tests for isolation."""
     async with test_engine.begin() as conn:
-        for tbl in CLEANUP_TABLES:
-            try:
+        if _is_postgres:
+            await conn.execute(text(f"TRUNCATE TABLE {', '.join(CLEANUP_TABLES)} CASCADE"))
+        else:
+            for tbl in CLEANUP_TABLES:
                 await conn.execute(text(f"DELETE FROM {tbl}"))
-            except Exception:
-                pass
 
     async with test_session_factory() as session:
         yield session

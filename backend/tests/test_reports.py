@@ -656,6 +656,105 @@ async def test_delete_report_owner(
     assert audit.before["name"] == "Sunglasses"
 
 
+@pytest.mark.asyncio
+async def test_delete_report_owner_cascades_dependencies(
+    client: AsyncClient,
+    test_user: User,
+    user_token: str,
+    test_user2: User,
+    mock_cloudinary: dict,
+    db_session: AsyncSession,
+):
+    """User deleting their report cascades dependent matches, conversations, messages, notifications and Cloudinary image."""
+    from app.models.conversation import Conversation
+    from app.models.message import Message
+    from app.models.notification import Notification
+
+    fake_pub_id = "test_user_del_pub"
+    mock_cloudinary[fake_pub_id] = b"user_del_bytes"
+
+    # Create lost report
+    lost_rep = Report(
+        id=uuid4(),
+        user_id=test_user.id,
+        type="lost",
+        name="User Backpack",
+        description="Black backpack",
+        category="bag",
+        location="Library floor 2",
+        event_date=date.today(),
+        image_public_id=fake_pub_id,
+        status="submitted",
+        moderation_state="visible",
+    )
+    db_session.add(lost_rep)
+
+    # Create found report
+    found_rep = Report(
+        id=uuid4(),
+        user_id=test_user2.id,
+        type="found",
+        name="Found Black Backpack",
+        description="Black backpack found in library",
+        category="bag",
+        location="Library",
+        event_date=date.today(),
+        status="submitted",
+        moderation_state="visible",
+    )
+    db_session.add(found_rep)
+    await db_session.commit()
+
+    # Create match
+    match = Match(
+        id=uuid4(),
+        lost_report_id=lost_rep.id,
+        found_report_id=found_rep.id,
+        score=0.90,
+        text_score=0.90,
+        status="pending",
+    )
+    db_session.add(match)
+    await db_session.commit()
+
+    # Create conversation
+    conv = Conversation(id=uuid4(), match_id=match.id)
+    db_session.add(conv)
+    await db_session.commit()
+
+    # Create message
+    msg = Message(id=uuid4(), conversation_id=conv.id, sender_id=test_user.id, body="Hi there")
+    db_session.add(msg)
+
+    # Create notification
+    notif = Notification(
+        id=uuid4(),
+        user_id=test_user2.id,
+        type="match_found",
+        title_key="notification.match_found",
+        payload={"match_id": str(match.id), "report_id": str(found_rep.id), "other_report_id": str(lost_rep.id)},
+    )
+    db_session.add(notif)
+    await db_session.commit()
+
+    # User deletes the lost report
+    del_res = await client.delete(
+        f"/api/reports/{lost_rep.id}",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert del_res.status_code == 200
+
+    # Image destroyed
+    assert fake_pub_id not in mock_cloudinary
+
+    # All dependent rows removed
+    assert (await db_session.execute(select(Report).where(Report.id == lost_rep.id))).scalar_one_or_none() is None
+    assert (await db_session.execute(select(Match).where(Match.id == match.id))).scalar_one_or_none() is None
+    assert (await db_session.execute(select(Conversation).where(Conversation.id == conv.id))).scalar_one_or_none() is None
+    assert (await db_session.execute(select(Message).where(Message.id == msg.id))).scalar_one_or_none() is None
+    assert (await db_session.execute(select(Notification).where(Notification.id == notif.id))).scalar_one_or_none() is None
+
+
 # ─── Phase 2 Fixes Verification Tests ────────────────────────────────────────
 
 @pytest.mark.asyncio

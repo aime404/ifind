@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Uuid, func
+from sqlalchemy import DateTime, ForeignKey, Index, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, UUIDPrimaryKey
@@ -19,7 +19,6 @@ class Conversation(UUIDPrimaryKey, Base):
         ForeignKey("matches.id"),
         nullable=False,
         unique=True,
-        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -30,6 +29,10 @@ class Conversation(UUIDPrimaryKey, Base):
     # Relationships
     match = relationship("Match", back_populates="conversation", lazy="selectin")
     messages = relationship("Message", back_populates="conversation", lazy="selectin")
+
+    __table_args__ = (
+        Index("ix_conversations_match_id", "match_id"),
+    )
 
     def __repr__(self) -> str:
         return f"<Conversation match={self.match_id}>"

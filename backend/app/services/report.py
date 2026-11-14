@@ -6,7 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -360,6 +360,71 @@ async def update_report(
     return await get_report_by_id(db, report.id, current_user=user)
 
 
+async def purge_report_and_dependencies(
+    db: AsyncSession,
+    report: Report,
+) -> None:
+    """Safely delete a report, its matches, conversations, messages, notifications, and Cloudinary image."""
+    from app.models.conversation import Conversation
+    from app.models.match import Match
+    from app.models.message import Message
+    from app.models.notification import Notification
+
+    # 1. Find all matches referencing this report
+    matches_stmt = select(Match).where(
+        or_(Match.lost_report_id == report.id, Match.found_report_id == report.id)
+    )
+    matches = list((await db.execute(matches_stmt)).scalars().all())
+    match_ids = [m.id for m in matches]
+
+    # 2. For these matches, find all conversations
+    conversation_ids: list[UUID] = []
+    if match_ids:
+        conv_stmt = select(Conversation).where(Conversation.match_id.in_(match_ids))
+        conversations = list((await db.execute(conv_stmt)).scalars().all())
+        conversation_ids = [c.id for c in conversations]
+
+        # 3. Delete messages for these conversations
+        if conversation_ids:
+            await db.execute(
+                delete(Message).where(Message.conversation_id.in_(conversation_ids))
+            )
+            # Delete conversations
+            await db.execute(
+                delete(Conversation).where(Conversation.id.in_(conversation_ids))
+            )
+
+        # 4. Delete matches
+        await db.execute(delete(Match).where(Match.id.in_(match_ids)))
+
+    # 5. Clean up notifications referencing the report, matches, or conversations
+    rep_id_str = str(report.id)
+    match_id_strs = {str(m_id) for m_id in match_ids}
+    conv_id_strs = {str(c_id) for c_id in conversation_ids}
+
+    notifs = list((await db.execute(select(Notification))).scalars().all())
+    for notif in notifs:
+        if notif.payload and isinstance(notif.payload, dict):
+            p = notif.payload
+            if (
+                p.get("report_id") == rep_id_str
+                or p.get("other_report_id") == rep_id_str
+                or p.get("match_id") in match_id_strs
+                or p.get("conversation_id") in conv_id_strs
+            ):
+                await db.delete(notif)
+
+    # 6. Delete Cloudinary image by public_id if present
+    if report.image_public_id:
+        try:
+            delete_image(report.image_public_id)
+        except Exception:
+            pass
+
+    # 7. Delete report row
+    await db.delete(report)
+
+
 async def delete_report(
     db: AsyncSession,
     *,
@@ -380,9 +445,6 @@ async def delete_report(
 
     before_state = _report_to_dict(report)
 
-    if report.image_public_id:
-        delete_image(report.image_public_id)
-
     await write_audit_log(
         db,
         actor_id=user.id,
@@ -394,5 +456,5 @@ async def delete_report(
         after=None,
     )
 
-    await db.delete(report)
+    await purge_report_and_dependencies(db, report)
     await db.commit()

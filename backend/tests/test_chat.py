@@ -12,7 +12,7 @@ Covers:
 - In-app notifications: created for new message ONLY if recipient has no active WebSocket connection.
 """
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -213,11 +213,13 @@ async def test_message_history_pagination(
     """GET /api/conversations/{id}/messages returns paginated history in chronological order."""
     _, convo = await _create_active_chat_setup(db_session, test_user, test_user2)
 
+    base_time = datetime.now(timezone.utc)
     for i in range(5):
         m = Message(
             conversation_id=convo.id,
             sender_id=test_user.id if i % 2 == 0 else test_user2.id,
             body=f"Message {i}",
+            created_at=base_time + timedelta(seconds=i),
         )
         db_session.add(m)
     await db_session.commit()
@@ -394,11 +396,13 @@ def test_ws_rate_limiting_enforced(
     user_token: str,
     test_user2: User,
     db_session: AsyncSession,
+    monkeypatch,
 ):
     """Rapidly sending messages triggers RATE_LIMITED error."""
     import asyncio
     _, convo = asyncio.run(_create_active_chat_setup(db_session, test_user, test_user2))
     chat_rate_limiter.reset_all()
+    monkeypatch.setattr(chat_rate_limiter, "window_seconds", 180.0)
 
     url = f"/api/ws/chat/{convo.id}?token={user_token}"
     with sync_client.websocket_connect(url) as ws:

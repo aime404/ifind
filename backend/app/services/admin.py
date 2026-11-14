@@ -238,7 +238,8 @@ async def admin_delete_report(
         reason=reason,
         before={"name": report.name, "status": report.status},
     )
-    await db.delete(report)
+    from app.services.report import purge_report_and_dependencies
+    await purge_report_and_dependencies(db, report)
     await db.commit()
 
 
@@ -417,7 +418,11 @@ async def admin_deactivate_user(
 ) -> User:
     if actor.id == user_id:
         raise HTTPException(status_code=400, detail="CANNOT_DEACTIVATE_SELF")
-    target = await admin_get_user(db, user_id)
+    target = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if not target:
+        raise HTTPException(status_code=404, detail="USER_NOT_FOUND")
+    if target.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="CANNOT_DEACTIVATE_DELETED_USER")
     # Last active admin guard
     if target.role == UserRole.ADMIN.value and target.is_active:
         admin_count = await _count_admins(db)
@@ -448,7 +453,11 @@ async def admin_reactivate_user(
     user_id: UUID,
     reason: str | None = None,
 ) -> User:
-    target = await admin_get_user(db, user_id)
+    target = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if not target:
+        raise HTTPException(status_code=404, detail="USER_NOT_FOUND")
+    if target.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="CANNOT_REACTIVATE_DELETED_USER")
     before = {"is_active": target.is_active}
     target.is_active = True
     await write_audit_log(
@@ -476,7 +485,11 @@ async def admin_set_user_role(
 ) -> User:
     if actor.id == user_id:
         raise HTTPException(status_code=400, detail="CANNOT_CHANGE_OWN_ROLE")
-    target = await admin_get_user(db, user_id)
+    target = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if not target:
+        raise HTTPException(status_code=404, detail="USER_NOT_FOUND")
+    if target.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="CANNOT_CHANGE_ROLE_OF_DELETED_USER")
     # Last admin demotion guard
     if target.role == UserRole.ADMIN.value and new_role != UserRole.ADMIN.value:
         admin_count = await _count_admins(db)
