@@ -8,11 +8,11 @@ A smart matching system that helps students and staff recover lost items on camp
 |-------|------------|
 | Backend | Python 3.11+, FastAPI, SQLAlchemy 2.x, Alembic |
 | Database | Neon PostgreSQL |
-| Web | React + Vite + TypeScript |
+| Web | React 18, Vite, TypeScript, React Router, TanStack Query, react-i18next, openapi-fetch |
 | Mobile | React Native + Expo |
 | Auth | JWT bearer tokens |
 | Images | Cloudinary |
-| Email | Gmail SMTP |
+| Email | Gmail SMTP (multilingual en/fr/rw templates) |
 | Chat | WebSockets |
 
 ## Repo Structure
@@ -22,111 +22,133 @@ ifind/
 ├── backend/        ← FastAPI API server
 │   ├── app/        ← Application code
 │   ├── alembic/    ← Database migrations
-│   ├── tests/      ← pytest tests
+│   ├── scripts/    ← Admin, schema export, and test scripts
+│   ├── tests/      ← pytest tests (SQLite & Postgres)
 │   └── .env.example
-├── web/            ← React + Vite web app
+├── web/            ← React + Vite + TypeScript web application
+│   ├── src/        ← Auth, reports, components, context, i18n
+│   ├── public/     ← Static assets
+│   └── openapi.json← Exported OpenAPI schema
 ├── mobile/         ← Expo mobile app
 ├── docs/           ← DATA_MODEL.md, SPEC.md, API.md
 └── README.md
 ```
 
-## Getting Started
-
-### Prerequisites
+## Prerequisites
 
 - Python 3.11+
-- Node.js 18+
+- Node.js 20+ (tested on Node v26.4.0, npm 11+)
 - A [Neon](https://neon.tech) PostgreSQL database
 - A [Cloudinary](https://cloudinary.com) account (for image uploads)
 - A Gmail account with an [App Password](https://support.google.com/accounts/answer/185833) (for email notifications)
 
-### 1. Backend Setup
+---
 
-```bash
-cd ifind/backend
+## Running Backend and Web Together on Windows
 
-# Create virtual environment
-python -m venv .venv
+Follow these steps in two separate PowerShell terminal windows.
 
-# Activate it
-# Windows:
-.venv\Scripts\activate
-# macOS/Linux:
-source .venv/bin/activate
+### Terminal 1: Start Backend (FastAPI)
 
-# Install dependencies
-pip install -r requirements.txt
-```
+```powershell
+# Navigate to backend directory
+cd "D:\Final Year\ifind\backend"
 
-### 2. Environment Variables
+# Activate virtual environment
+.venv\Scripts\Activate.ps1
 
-```bash
-# Copy the example and fill in your values
-cp .env.example .env
-```
-
-Open `backend/.env` and fill in:
-
-| Variable | Where to get it |
-|----------|----------------|
-| `DATABASE_URL` | Neon dashboard → Connection Details → Pooled connection string. Replace `postgresql://` with `postgresql+psycopg://`. Must include `?sslmode=require`. |
-| `DATABASE_URL_DIRECT` | Same as above but use the **direct** (non-pooler) host. Used only by Alembic migrations. |
-| `JWT_SECRET` | Generate a random string: `python -c "import secrets; print(secrets.token_hex(32))"` |
-| `ADMIN_EMAIL` | Email for the first admin account |
-| `ADMIN_PASSWORD` | Password for the first admin account (min 8 chars) |
-| `ADMIN_FULL_NAME` | Display name for the first admin |
-| `CLOUDINARY_CLOUD_NAME` | Cloudinary dashboard → Cloud Name |
-| `CLOUDINARY_API_KEY` | Cloudinary dashboard → API Key |
-| `CLOUDINARY_API_SECRET` | Cloudinary dashboard → API Secret |
-| `SMTP_USER` | Your Gmail address |
-| `SMTP_APP_PASSWORD` | Gmail → Security → App Passwords → generate one |
-| `EMAIL_FROM` | Sender address for emails (can be same as SMTP_USER) |
-
-### 3. Run Migrations
-
-```bash
-cd ifind/backend
-
-# Run Alembic migrations against your Neon database
+# (Optional) If running database migrations:
 alembic upgrade head
+
+# Start API server on http://localhost:8000
+python -m uvicorn app.main:app --reload --port 8000
 ```
 
-### 4. Start the API Server
+- **OpenAPI Swagger UI**: http://localhost:8000/docs
+- **Health Check**: http://localhost:8000/api/health
 
-```bash
-cd ifind/backend
-uvicorn app.main:app --reload --port 8000
+### Terminal 2: Start Web Frontend (React + Vite)
+
+```powershell
+# Navigate to web directory
+cd "D:\Final Year\ifind\web"
+
+# Install dependencies (if first time)
+npm install
+
+# Start Vite dev server on http://localhost:5173
+npm run dev
 ```
 
-The API is now running at `http://localhost:8000`.
+Open your browser at **http://localhost:5173** to interact with the full web app.
 
-- **OpenAPI docs**: http://localhost:8000/docs
-- **Health check**: http://localhost:8000/api/health
+---
 
-On first startup, if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set in `.env` and no admin exists in the database, an admin account will be seeded automatically.
+## Web Frontend Development & Scripts
 
-### 5. Run Tests
+Inside `web/`:
 
-```bash
-cd ifind/backend
-pytest -v
+| Command | Description |
+|---------|-------------|
+| `npm run dev` | Starts Vite local development server on `http://localhost:5173` |
+| `npm run build` | Compiles TypeScript with `tsc` and bundles production assets in `dist/` |
+| `npm test` | Runs Vitest component & unit tests with React Testing Library |
+| `npm run gen-types` | Exports backend OpenAPI schema and generates typed TypeScript bindings in `src/api/schema.d.ts` without starting the server |
+| `npm run preview` | Previews the production build locally |
+
+### Features in Phase 7a
+
+- **Typed API Client**: Built using `openapi-fetch` + `openapi-typescript` for complete type safety against the backend.
+- **Multilingual (i18n)**: English (`en`), French (`fr`), and Kinyarwanda (`rw`) supported throughout the UI and error codes.
+- **Theming**: Light, Dark, and System theme toggle with CSS variable color palette and persistent preferences.
+- **Authentication**: Sign in, register, forgot-password, and reset-password flows with JWT stored in `localStorage` and automatic 401 handling.
+- **Browse Reports**: Search by keyword/location, filter by type (lost/found), category (9 campus categories), status, date range, with responsive card grid and pagination.
+- **Report Details**: Item photo, metadata, description, author information (name & avatar only), and owner actions.
+- **Create Report**: Lost/Found toggle, 9 categories, location, date, and optional photo upload with client-side validation (JPEG/PNG/WebP, ≤ 5 MB) and instant preview.
+- **My Reports**: Status tabs (All, Lost, Found, Active, Resolved), edit reports, delete with confirmation, and mark resolved when eligible.
+
+---
+
+## Backend Environment Configuration (`backend/.env`)
+
+Fill in `backend/.env` based on `backend/.env.example`:
+
+| Variable | Description |
+|----------|-------------|
+| `DATABASE_URL` | Neon pooled connection string: `postgresql+psycopg://...sslmode=require` |
+| `DATABASE_URL_DIRECT` | Neon direct connection string (used by Alembic migrations) |
+| `JWT_SECRET` | Secret key for JWT authentication (minimum 32 characters) |
+| `ADMIN_EMAIL` | Initial administrator email address |
+| `ADMIN_PASSWORD` | Initial administrator password |
+| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud identifier |
+| `CLOUDINARY_API_KEY` | Cloudinary API access key |
+| `CLOUDINARY_API_SECRET` | Cloudinary API secret |
+| `SMTP_USER` | Gmail address for SMTP notifications |
+| `SMTP_APP_PASSWORD` | Gmail App Password |
+| `EMAIL_FROM` | From address for outgoing emails |
+
+---
+
+## Running Backend Tests
+
+```powershell
+cd "D:\Final Year\ifind\backend"
+.venv\Scripts\Activate.ps1
+
+# Run tests on in-memory SQLite (fast local development):
+$env:USE_SQLITE="1"
+python -m pytest tests/ -v
+
+# Run tests against separate Postgres test database:
+Remove-Item Env:\USE_SQLITE -ErrorAction SilentlyContinue
+python -m pytest tests/ -v
 ```
 
-Tests use an **in-memory SQLite** database — no Neon connection needed.
-
-## API Endpoints (Phase 1)
-
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| GET | `/api/health` | — | Health check |
-| POST | `/api/auth/register` | — | Register a new user |
-| POST | `/api/auth/login` | — | Log in (rate-limited) |
-| GET | `/api/auth/me` | Bearer | Get current user profile |
+---
 
 ## Development Notes
 
-- **Never** commit `.env` files — they are in `.gitignore`.
-- All schema changes go through Alembic — never hand-edit the Neon schema.
-- The pooled connection URL (host contains `-pooler`) is for the running API.
-- The direct connection URL is for Alembic migrations only.
-- JWT tokens include a `token_version` claim; incrementing a user's `token_version` invalidates all their existing tokens.
+- **Never** commit `.env` files — they are gitignored.
+- All database schema updates go through Alembic migrations.
+- CORS is configured to allow `http://localhost:5173` for web development.
+- Rate limiting is active on authentication and report creation endpoints.
