@@ -360,11 +360,78 @@ async def update_report(
     return await get_report_by_id(db, report.id, current_user=user)
 
 
+async def _reset_counterpart_reports(
+    db: AsyncSession,
+    matches: list,
+    deleted_report_id: "UUID",
+) -> None:
+    """For each active/pending/confirmed match referencing the deleted report:
+    - Find the counterpart report (the one that is NOT being deleted).
+    - If that counterpart has no other active matches remaining, reset it to 'submitted'.
+    - Send the counterpart owner a 'match_cancelled' in-app notification.
+    """
+    from app.models.notification import Notification
+    from app.services.notification import create_notification
+
+    ACTIVE_STATUSES = (MatchStatus.PENDING.value, MatchStatus.CONFIRMED.value)
+
+    for match in matches:
+        if match.status not in ACTIVE_STATUSES:
+            continue
+
+        # Identify counterpart report id
+        if match.lost_report_id == deleted_report_id:
+            counterpart_id = match.found_report_id
+        else:
+            counterpart_id = match.lost_report_id
+
+        # Load counterpart report
+        counterpart = (await db.execute(
+            select(Report).where(Report.id == counterpart_id)
+        )).scalar_one_or_none()
+        if not counterpart:
+            continue
+
+        # Check if counterpart has other active matches (excluding the current match)
+        other_active_matches_count = (await db.execute(
+            select(func.count()).select_from(Match).where(
+                or_(
+                    Match.lost_report_id == counterpart_id,
+                    Match.found_report_id == counterpart_id,
+                ),
+                Match.status.in_(ACTIVE_STATUSES),
+                Match.id != match.id,
+            )
+        )).scalar() or 0
+
+        if other_active_matches_count == 0:
+            # Reset counterpart to 'submitted'
+            counterpart.status = ReportStatus.SUBMITTED.value
+
+        # Notify counterpart owner
+        await create_notification(
+            db,
+            user_id=counterpart.user_id,
+            type="match_cancelled",
+            title_key="notification.match_cancelled",
+            payload={
+                "match_id": str(match.id),
+                "report_id": str(counterpart_id),
+                "deleted_report_name": None,  # never leak deleted owner's data
+            },
+        )
+
+
 async def purge_report_and_dependencies(
     db: AsyncSession,
     report: Report,
 ) -> None:
-    """Safely delete a report, its matches, conversations, messages, notifications, and Cloudinary image."""
+    """Safely delete a report, its matches, conversations, messages, notifications, and Cloudinary image.
+
+    For active/pending/confirmed matches:
+    - counterpart reports with no other active match are reset to 'submitted'.
+    - counterpart owners receive a 'match_cancelled' notification (created AFTER old notifications cleaned).
+    """
     from app.models.conversation import Conversation
     from app.models.match import Match
     from app.models.message import Message
@@ -397,7 +464,7 @@ async def purge_report_and_dependencies(
         # 4. Delete matches
         await db.execute(delete(Match).where(Match.id.in_(match_ids)))
 
-    # 5. Clean up notifications referencing the report, matches, or conversations
+    # 5. Clean up old notifications referencing the report, matches, or conversations
     rep_id_str = str(report.id)
     match_id_strs = {str(m_id) for m_id in match_ids}
     conv_id_strs = {str(c_id) for c_id in conversation_ids}
@@ -414,14 +481,21 @@ async def purge_report_and_dependencies(
             ):
                 await db.delete(notif)
 
-    # 6. Delete Cloudinary image by public_id if present
+    # 5a. Flush deletions so the counterpart notifications are created fresh
+    await db.flush()
+
+    # 6. Reset counterpart reports and create match_cancelled notifications
+    #    (done AFTER deleting old notifications to avoid them being cleaned up)
+    await _reset_counterpart_reports(db, matches, report.id)
+
+    # 7. Delete Cloudinary image by public_id if present
     if report.image_public_id:
         try:
             delete_image(report.image_public_id)
         except Exception:
             pass
 
-    # 7. Delete report row
+    # 8. Delete report row
     await db.delete(report)
 
 

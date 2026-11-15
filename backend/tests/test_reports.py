@@ -1128,3 +1128,245 @@ def test_test_db_safety_check():
     )
     # None or empty -> passes
     check_test_db_safety(None, primary, direct)
+
+
+# ─── Item 1: match_cancelled notification on report deletion ─────────────────
+
+@pytest.mark.asyncio
+async def test_delete_report_with_pending_match_resets_counterpart_and_notifies(
+    client: AsyncClient,
+    test_user: User,
+    user_token: str,
+    test_user2: User,
+    db_session: AsyncSession,
+):
+    """Deleting a report that has a pending match:
+    - resets the counterpart to 'submitted' (if no other active match)
+    - creates a match_cancelled notification for the counterpart owner
+    """
+    from app.models.conversation import Conversation
+    from app.models.notification import Notification
+
+    # Create lost report (test_user) and found report (test_user2)
+    lost_rep = Report(
+        id=uuid4(),
+        user_id=test_user.id,
+        type="lost", name="Lost Umbrella",
+        description="Red with white spots",
+        category="other", location="Cafeteria",
+        event_date=date.today(), status="submitted", moderation_state="visible",
+    )
+    found_rep = Report(
+        id=uuid4(),
+        user_id=test_user2.id,
+        type="found", name="Found Umbrella",
+        description="Red umbrella found",
+        category="other", location="Cafeteria",
+        event_date=date.today(), status="matched", moderation_state="visible",
+    )
+    db_session.add_all([lost_rep, found_rep])
+    await db_session.commit()
+
+    pending_match = Match(
+        id=uuid4(),
+        lost_report_id=lost_rep.id,
+        found_report_id=found_rep.id,
+        score=0.88, text_score=0.85,
+        status="pending",
+    )
+    db_session.add(pending_match)
+    await db_session.commit()
+
+    # Delete the lost report (which has the pending match)
+    del_res = await client.delete(
+        f"/api/reports/{lost_rep.id}",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert del_res.status_code == 200
+
+    # Counterpart (found_rep) should be reset to 'submitted'
+    await db_session.refresh(found_rep)
+    assert found_rep.status == ReportStatus.SUBMITTED.value
+
+    # match_cancelled notification must exist for found_rep's owner (test_user2)
+    notif = (await db_session.execute(
+        select(Notification).where(
+            Notification.user_id == test_user2.id,
+            Notification.type == "match_cancelled",
+        )
+    )).scalar_one_or_none()
+    assert notif is not None
+    assert notif.payload["match_id"] == str(pending_match.id)
+
+
+@pytest.mark.asyncio
+async def test_delete_report_with_confirmed_match_resets_counterpart_and_notifies(
+    client: AsyncClient,
+    test_user: User,
+    user_token: str,
+    test_user2: User,
+    db_session: AsyncSession,
+):
+    """Deleting a report with a confirmed match also triggers match_cancelled."""
+    from app.models.notification import Notification
+
+    lost_rep = Report(
+        id=uuid4(), user_id=test_user.id, type="lost", name="Confirmed Lost Item",
+        description="desc", category="phone", location="Library",
+        event_date=date.today(), status="matched", moderation_state="visible",
+    )
+    found_rep = Report(
+        id=uuid4(), user_id=test_user2.id, type="found", name="Confirmed Found Item",
+        description="desc", category="phone", location="Library",
+        event_date=date.today(), status="matched", moderation_state="visible",
+    )
+    db_session.add_all([lost_rep, found_rep])
+    await db_session.commit()
+
+    confirmed_match = Match(
+        id=uuid4(),
+        lost_report_id=lost_rep.id,
+        found_report_id=found_rep.id,
+        score=0.95, text_score=0.92,
+        status="confirmed",
+    )
+    db_session.add(confirmed_match)
+    await db_session.commit()
+
+    del_res = await client.delete(
+        f"/api/reports/{lost_rep.id}",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert del_res.status_code == 200
+
+    # Counterpart reset to submitted
+    await db_session.refresh(found_rep)
+    assert found_rep.status == ReportStatus.SUBMITTED.value
+
+    # Notification created for counterpart owner
+    notif = (await db_session.execute(
+        select(Notification).where(
+            Notification.user_id == test_user2.id,
+            Notification.type == "match_cancelled",
+        )
+    )).scalar_one_or_none()
+    assert notif is not None
+
+
+@pytest.mark.asyncio
+async def test_delete_report_counterpart_keeps_matched_if_another_active_match_exists(
+    client: AsyncClient,
+    test_user: User,
+    user_token: str,
+    test_user2: User,
+    db_session: AsyncSession,
+):
+    """If the counterpart still has another active match, it stays at 'matched'."""
+    from app.models.notification import Notification
+
+    # Third user for the second found report
+    from app.models.user import UserRole
+    from app.security import hash_password
+    user3 = User(
+        id=uuid4(), email="user3_cancel@test.com",
+        password_hash=hash_password("Pass1234"),
+        full_name="User Three", role=UserRole.USER.value, is_active=True, token_version=0,
+    )
+    db_session.add(user3)
+
+    lost_rep = Report(
+        id=uuid4(), user_id=test_user.id, type="lost", name="Lost Wallet (3-way)",
+        description="Brown wallet", category="wallet", location="Gym",
+        event_date=date.today(), status="matched", moderation_state="visible",
+    )
+    found_rep = Report(
+        id=uuid4(), user_id=test_user2.id, type="found", name="Found Wallet",
+        description="Brown wallet found", category="wallet", location="Gym",
+        event_date=date.today(), status="matched", moderation_state="visible",
+    )
+    # Another lost report for the same found report to keep it active
+    lost_rep2 = Report(
+        id=uuid4(), user_id=user3.id, type="lost", name="Lost Wallet (another)",
+        description="Brown wallet", category="wallet", location="Gym",
+        event_date=date.today(), status="matched", moderation_state="visible",
+    )
+    db_session.add_all([lost_rep, found_rep, lost_rep2])
+    await db_session.commit()
+
+    match1 = Match(
+        id=uuid4(), lost_report_id=lost_rep.id, found_report_id=found_rep.id,
+        score=0.80, text_score=0.78, status="pending",
+    )
+    match2 = Match(
+        id=uuid4(), lost_report_id=lost_rep2.id, found_report_id=found_rep.id,
+        score=0.82, text_score=0.80, status="pending",
+    )
+    db_session.add_all([match1, match2])
+    await db_session.commit()
+
+    # Delete lost_rep (linked by match1)
+    del_res = await client.delete(
+        f"/api/reports/{lost_rep.id}",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert del_res.status_code == 200
+
+    # found_rep still has match2 (pending) so must NOT be reset to submitted
+    await db_session.refresh(found_rep)
+    assert found_rep.status != ReportStatus.SUBMITTED.value
+
+    # Notification must still have been sent
+    notif = (await db_session.execute(
+        select(Notification).where(
+            Notification.user_id == test_user2.id,
+            Notification.type == "match_cancelled",
+        )
+    )).scalar_one_or_none()
+    assert notif is not None
+
+
+@pytest.mark.asyncio
+async def test_delete_report_with_rejected_match_no_notification(
+    client: AsyncClient,
+    test_user: User,
+    user_token: str,
+    test_user2: User,
+    db_session: AsyncSession,
+):
+    """Deleting a report whose only match is 'rejected' sends no match_cancelled notification."""
+    from app.models.notification import Notification
+
+    lost_rep = Report(
+        id=uuid4(), user_id=test_user.id, type="lost", name="Lost Key (rejected)",
+        description="Campus key", category="keys", location="Parking",
+        event_date=date.today(), status="submitted", moderation_state="visible",
+    )
+    found_rep = Report(
+        id=uuid4(), user_id=test_user2.id, type="found", name="Found Key",
+        description="Campus key found", category="keys", location="Parking",
+        event_date=date.today(), status="submitted", moderation_state="visible",
+    )
+    db_session.add_all([lost_rep, found_rep])
+    await db_session.commit()
+
+    rejected_match = Match(
+        id=uuid4(), lost_report_id=lost_rep.id, found_report_id=found_rep.id,
+        score=0.70, text_score=0.65, status="rejected",
+    )
+    db_session.add(rejected_match)
+    await db_session.commit()
+
+    del_res = await client.delete(
+        f"/api/reports/{lost_rep.id}",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert del_res.status_code == 200
+
+    # No match_cancelled notification — match was already rejected
+    notif = (await db_session.execute(
+        select(Notification).where(
+            Notification.user_id == test_user2.id,
+            Notification.type == "match_cancelled",
+        )
+    )).scalar_one_or_none()
+    assert notif is None
