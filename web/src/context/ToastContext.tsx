@@ -11,6 +11,7 @@ export interface ToastItem {
 interface ToastContextType {
   toasts: ToastItem[];
   showToast: (message: string, type?: ToastType) => void;
+  show: (message: string, type?: ToastType) => void;
   removeToast: (id: string) => void;
 }
 
@@ -32,7 +33,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [removeToast]);
 
   return (
-    <ToastContext.Provider value={{ toasts, showToast, removeToast }}>
+    <ToastContext.Provider value={{ toasts, showToast, show: showToast, removeToast }}>
       {children}
     </ToastContext.Provider>
   );

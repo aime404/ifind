@@ -1,5 +1,34 @@
 import React from 'react';
 
+export interface LoadingSkeletonProps {
+  width?: string;
+  height?: string;
+  borderRadius?: string;
+  style?: React.CSSProperties;
+  className?: string;
+}
+
+export const LoadingSkeleton: React.FC<LoadingSkeletonProps> = ({
+  width = '100%',
+  height = '20px',
+  borderRadius = 'var(--radius-sm)',
+  style,
+  className = '',
+}) => {
+  return (
+    <div
+      className={`animate-pulse ${className}`}
+      style={{
+        width,
+        height,
+        borderRadius,
+        backgroundColor: 'var(--bg-subtle)',
+        ...style,
+      }}
+    />
+  );
+};
+
 export const CardSkeleton: React.FC = () => {
   return (
     <div className="card animate-pulse" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>

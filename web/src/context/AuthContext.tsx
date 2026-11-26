@@ -1,13 +1,20 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import i18n from '../i18n';
 
 export interface User {
   id: string;
   email: string;
   full_name: string;
+  phone?: string | null;
   phone_number?: string | null;
-  share_phone_with_matches: boolean;
+  avatar_url?: string | null;
+  bio?: string | null;
   role: string;
   is_active: boolean;
+  preferred_language?: string;
+  theme_preference?: string;
+  email_notifications_enabled?: boolean;
+  share_phone_with_matches?: boolean;
 }
 
 interface AuthContextType {
@@ -36,6 +43,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
   const [isLoading, setIsLoading] = useState(true);
 
+  const applyPreferences = useCallback((targetUser: User) => {
+    if (targetUser.preferred_language) {
+      i18n.changeLanguage(targetUser.preferred_language);
+      localStorage.setItem('ifind_language', targetUser.preferred_language);
+    }
+    if (targetUser.theme_preference) {
+      localStorage.setItem('ifind_theme', targetUser.theme_preference);
+      // Dispatch storage event or let ThemeContext pick it up
+      window.dispatchEvent(new Event('storage'));
+    }
+  }, []);
+
   const logout = useCallback(() => {
     localStorage.removeItem('ifind_token');
     localStorage.removeItem('ifind_user');
@@ -43,12 +62,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
   }, []);
 
-  const login = useCallback((newToken: string, newUser: User) => {
-    localStorage.setItem('ifind_token', newToken);
-    localStorage.setItem('ifind_user', JSON.stringify(newUser));
-    setToken(newToken);
-    setUser(newUser);
-  }, []);
+  const login = useCallback(
+    (newToken: string, newUser: User) => {
+      localStorage.setItem('ifind_token', newToken);
+      localStorage.setItem('ifind_user', JSON.stringify(newUser));
+      setToken(newToken);
+      setUser(newUser);
+      applyPreferences(newUser);
+    },
+    [applyPreferences]
+  );
 
   const setFreshToken = useCallback((newToken: string, newUser?: User) => {
     localStorage.setItem('ifind_token', newToken);
@@ -69,7 +92,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
-    // Initial verification
     const storedToken = localStorage.getItem('ifind_token');
     if (storedToken) {
       setToken(storedToken);

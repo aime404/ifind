@@ -5,10 +5,18 @@ interface BadgeProps {
   type?: 'lost' | 'found';
   status?: string;
   category?: string;
+  variant?: 'success' | 'error' | 'warning' | 'info' | string;
+  children?: React.ReactNode;
 }
 
-export const Badge: React.FC<BadgeProps> = ({ type, status, category }) => {
+export const Badge: React.FC<BadgeProps> = ({ type, status, category, variant, children }) => {
   const { t } = useTranslation();
+
+  if (variant || children) {
+    const varClass =
+      variant === 'success' ? 'badge-found' : variant === 'error' ? 'badge-lost' : 'badge-status-searching';
+    return <span className={`badge ${varClass}`}>{children}</span>;
+  }
 
   if (type) {
     const isLost = type === 'lost';

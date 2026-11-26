@@ -8,8 +8,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "export-openapi": "python ../backend/scripts/export_openapi.py",
-    "gen-types": "python ../backend/scripts/export_openapi.py && openapi-typescript openapi.json -o src/api/schema.d.ts"
+    "export-openapi": "node scripts/export_openapi.js",
+    "gen-types": "node scripts/export_openapi.js && openapi-typescript openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.60.5",

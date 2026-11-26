@@ -53,6 +53,8 @@ if (typeof window !== 'undefined') {
     }),
   });
 
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+
   // Mock URL.createObjectURL and revokeObjectURL
   if (typeof window.URL.createObjectURL === 'undefined') {
     window.URL.createObjectURL = () => 'blob:mock-url';

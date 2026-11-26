@@ -10,13 +10,15 @@ import {
   Sun,
   Moon,
   Laptop,
-  Bell,
   LogOut,
   User as UserIcon,
   Globe,
   Menu,
   X,
+  GitCompare,
+  MessageSquare,
 } from 'lucide-react';
+import { NotificationBell } from './NotificationBell';
 
 export const Navbar: React.FC = () => {
   const { t, i18n } = useTranslation();
@@ -70,7 +72,12 @@ export const Navbar: React.FC = () => {
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   };
 
-  const isActive = (path: string) => location.pathname === path;
+  const isActive = (path: string) => {
+    if (path === '/reports') {
+      return location.pathname === '/reports' || location.pathname === '/';
+    }
+    return location.pathname.startsWith(path);
+  };
 
   return (
     <header
@@ -147,23 +154,53 @@ export const Navbar: React.FC = () => {
             }}
           >
             <Compass size={16} />
-            {t('nav.browse')}
+            {t('nav.browse', 'Browse')}
           </Link>
 
           {isAuthenticated && (
-            <Link
-              to="/my-reports"
-              className="btn btn-secondary"
-              style={{
-                backgroundColor: isActive('/my-reports') ? 'var(--primary-light)' : 'transparent',
-                borderColor: isActive('/my-reports') ? 'var(--primary-border)' : 'transparent',
-                color: isActive('/my-reports') ? 'var(--primary-text)' : 'var(--text-main)',
-                fontSize: '0.875rem',
-              }}
-            >
-              <FileText size={16} />
-              {t('nav.myReports')}
-            </Link>
+            <>
+              <Link
+                to="/my-reports"
+                className="btn btn-secondary"
+                style={{
+                  backgroundColor: isActive('/my-reports') ? 'var(--primary-light)' : 'transparent',
+                  borderColor: isActive('/my-reports') ? 'var(--primary-border)' : 'transparent',
+                  color: isActive('/my-reports') ? 'var(--primary-text)' : 'var(--text-main)',
+                  fontSize: '0.875rem',
+                }}
+              >
+                <FileText size={16} />
+                {t('nav.myReports', 'My Reports')}
+              </Link>
+
+              <Link
+                to="/matches"
+                className="btn btn-secondary"
+                style={{
+                  backgroundColor: isActive('/matches') ? 'var(--primary-light)' : 'transparent',
+                  borderColor: isActive('/matches') ? 'var(--primary-border)' : 'transparent',
+                  color: isActive('/matches') ? 'var(--primary-text)' : 'var(--text-main)',
+                  fontSize: '0.875rem',
+                }}
+              >
+                <GitCompare size={16} />
+                {t('nav.matches', 'Matches')}
+              </Link>
+
+              <Link
+                to="/chat"
+                className="btn btn-secondary"
+                style={{
+                  backgroundColor: isActive('/chat') ? 'var(--primary-light)' : 'transparent',
+                  borderColor: isActive('/chat') ? 'var(--primary-border)' : 'transparent',
+                  color: isActive('/chat') ? 'var(--primary-text)' : 'var(--text-main)',
+                  fontSize: '0.875rem',
+                }}
+              >
+                <MessageSquare size={16} />
+                {t('nav.chat', 'Chat')}
+              </Link>
+            </>
           )}
         </nav>
 
@@ -181,7 +218,7 @@ export const Navbar: React.FC = () => {
             id="desktop-create-btn"
           >
             <PlusCircle size={16} />
-            {t('nav.createReport')}
+            {t('nav.createReport', 'Report Item')}
           </Link>
 
           {/* Language Switcher */}
@@ -200,7 +237,9 @@ export const Navbar: React.FC = () => {
               aria-label="Change language"
             >
               <Globe size={16} />
-              <span style={{ fontWeight: 700, textTransform: 'uppercase' }}>{i18n.language.substring(0, 2)}</span>
+              <span style={{ fontWeight: 700, textTransform: 'uppercase' }}>
+                {i18n.language.substring(0, 2)}
+              </span>
             </button>
 
             {isLangDropdownOpen && (
@@ -232,8 +271,12 @@ export const Navbar: React.FC = () => {
                       borderRadius: 'var(--radius-sm)',
                       fontSize: '0.85rem',
                       fontWeight: i18n.language.startsWith(item.code) ? 700 : 500,
-                      backgroundColor: i18n.language.startsWith(item.code) ? 'var(--primary-light)' : 'transparent',
-                      color: i18n.language.startsWith(item.code) ? 'var(--primary-text)' : 'var(--text-main)',
+                      backgroundColor: i18n.language.startsWith(item.code)
+                        ? 'var(--primary-light)'
+                        : 'transparent',
+                      color: i18n.language.startsWith(item.code)
+                        ? 'var(--primary-text)'
+                        : 'var(--text-main)',
                     }}
                   >
                     {item.label}
@@ -255,10 +298,10 @@ export const Navbar: React.FC = () => {
             }}
             title={
               theme === 'light'
-                ? t('nav.themeLight')
+                ? t('nav.themeLight', 'Light mode')
                 : theme === 'dark'
-                ? t('nav.themeDark')
-                : t('nav.themeSystem')
+                ? t('nav.themeDark', 'Dark mode')
+                : t('nav.themeSystem', 'System theme')
             }
             aria-label="Toggle theme"
           >
@@ -270,22 +313,8 @@ export const Navbar: React.FC = () => {
           {/* Authenticated user menu vs Login/Register */}
           {isAuthenticated && user ? (
             <>
-              {/* Placeholder Notification Bell */}
-              <Link
-                to="/notifications"
-                className="btn btn-secondary"
-                style={{
-                  padding: '0.5rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  position: 'relative',
-                }}
-                title={t('nav.notifications')}
-                aria-label={t('nav.notifications')}
-              >
-                <Bell size={17} />
-              </Link>
+              {/* Notification Bell */}
+              <NotificationBell />
 
               {/* User Dropdown */}
               <div style={{ position: 'relative' }} ref={userDropdownRef}>
@@ -304,10 +333,25 @@ export const Navbar: React.FC = () => {
                     alignItems: 'center',
                     justifyContent: 'center',
                     cursor: 'pointer',
+                    overflow: 'hidden',
+                    padding: 0,
                   }}
                   aria-label="User menu"
+                  data-testid="user-menu-btn"
                 >
-                  {getInitials(user.full_name)}
+                  {user.avatar_url ? (
+                    <img
+                      src={user.avatar_url}
+                      alt={user.full_name}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                      }}
+                    />
+                  ) : (
+                    getInitials(user.full_name)
+                  )}
                 </button>
 
                 {isUserDropdownOpen && (
@@ -330,7 +374,13 @@ export const Navbar: React.FC = () => {
                         borderBottom: '1px solid var(--border-color)',
                       }}
                     >
-                      <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}>
+                      <div
+                        style={{
+                          fontWeight: 700,
+                          fontSize: '0.9rem',
+                          color: 'var(--text-main)',
+                        }}
+                      >
                         {user.full_name}
                       </div>
                       <div
@@ -357,10 +407,11 @@ export const Navbar: React.FC = () => {
                         borderRadius: 'var(--radius-sm)',
                         fontSize: '0.85rem',
                         color: 'var(--text-main)',
+                        textDecoration: 'none',
                       }}
                     >
                       <UserIcon size={16} />
-                      {t('nav.profile')}
+                      {t('nav.profile', 'Profile & Settings')}
                     </Link>
 
                     <button
@@ -378,11 +429,15 @@ export const Navbar: React.FC = () => {
                         padding: '0.5rem',
                         borderRadius: 'var(--radius-sm)',
                         fontSize: '0.85rem',
-                        color: 'var(--color-error)',
+                        color: 'var(--color-error, #dc2626)',
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        marginTop: '0.25rem',
                       }}
                     >
                       <LogOut size={16} />
-                      {t('nav.logout')}
+                      {t('nav.logout', 'Sign Out')}
                     </button>
                   </div>
                 )}
@@ -395,14 +450,14 @@ export const Navbar: React.FC = () => {
                 className="btn btn-secondary"
                 style={{ padding: '0.55rem 0.9rem', fontSize: '0.85rem' }}
               >
-                {t('nav.login')}
+                {t('nav.login', 'Sign in')}
               </Link>
               <Link
                 to="/register"
                 className="btn btn-primary"
                 style={{ padding: '0.55rem 0.9rem', fontSize: '0.85rem' }}
               >
-                {t('nav.register')}
+                {t('nav.register', 'Register')}
               </Link>
             </div>
           )}
@@ -442,18 +497,38 @@ export const Navbar: React.FC = () => {
             style={{ justifyContent: 'flex-start', fontSize: '0.9rem' }}
           >
             <Compass size={17} />
-            {t('nav.browse')}
+            {t('nav.browse', 'Browse')}
           </Link>
 
           {isAuthenticated && (
-            <Link
-              to="/my-reports"
-              className="btn btn-secondary"
-              style={{ justifyContent: 'flex-start', fontSize: '0.9rem' }}
-            >
-              <FileText size={17} />
-              {t('nav.myReports')}
-            </Link>
+            <>
+              <Link
+                to="/my-reports"
+                className="btn btn-secondary"
+                style={{ justifyContent: 'flex-start', fontSize: '0.9rem' }}
+              >
+                <FileText size={17} />
+                {t('nav.myReports', 'My Reports')}
+              </Link>
+
+              <Link
+                to="/matches"
+                className="btn btn-secondary"
+                style={{ justifyContent: 'flex-start', fontSize: '0.9rem' }}
+              >
+                <GitCompare size={17} />
+                {t('nav.matches', 'Matches')}
+              </Link>
+
+              <Link
+                to="/chat"
+                className="btn btn-secondary"
+                style={{ justifyContent: 'flex-start', fontSize: '0.9rem' }}
+              >
+                <MessageSquare size={17} />
+                {t('nav.chat', 'Chat')}
+              </Link>
+            </>
           )}
 
           <Link
@@ -462,7 +537,7 @@ export const Navbar: React.FC = () => {
             style={{ justifyContent: 'center', marginTop: '0.25rem' }}
           >
             <PlusCircle size={17} />
-            {t('nav.createReport')}
+            {t('nav.createReport', 'Report Item')}
           </Link>
         </div>
       )}

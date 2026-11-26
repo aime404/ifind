@@ -18,8 +18,11 @@ import { ReportDetail } from './pages/reports/ReportDetail';
 import { CreateReport } from './pages/reports/CreateReport';
 import { EditReport } from './pages/reports/EditReport';
 import { MyReports } from './pages/reports/MyReports';
-import { PlaceholderProfile } from './pages/PlaceholderProfile';
-import { PlaceholderNotifications } from './pages/PlaceholderNotifications';
+import { MatchesList } from './pages/matches/MatchesList';
+import { MatchDetail } from './pages/matches/MatchDetail';
+import { Chat } from './pages/chat/Chat';
+import { Notifications } from './pages/Notifications';
+import { Profile } from './pages/profile/Profile';
 import { NotFound } from './pages/NotFound';
 
 const queryClient = new QueryClient({
@@ -73,10 +76,34 @@ export const App: React.FC = () => {
                       }
                     />
                     <Route
-                      path="/profile"
+                      path="/matches"
                       element={
                         <ProtectedRoute>
-                          <PlaceholderProfile />
+                          <MatchesList />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/matches/:id"
+                      element={
+                        <ProtectedRoute>
+                          <MatchDetail />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/chat"
+                      element={
+                        <ProtectedRoute>
+                          <Chat />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/chat/:conversationId"
+                      element={
+                        <ProtectedRoute>
+                          <Chat />
                         </ProtectedRoute>
                       }
                     />
@@ -84,7 +111,15 @@ export const App: React.FC = () => {
                       path="/notifications"
                       element={
                         <ProtectedRoute>
-                          <PlaceholderNotifications />
+                          <Notifications />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/profile"
+                      element={
+                        <ProtectedRoute>
+                          <Profile />
                         </ProtectedRoute>
                       }
                     />
