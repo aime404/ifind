@@ -900,6 +900,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stats/public": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Authenticated campus summary counts (visible reports only)
+         * @description Return non-personal aggregate counts for visible reports and recent reunions.
+         */
+        get: operations["get_public_stats_api_stats_public_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -1568,6 +1588,18 @@ export interface components {
             phone?: string | null;
             /** Bio */
             bio?: string | null;
+        };
+        /**
+         * PublicStatsResponse
+         * @description Aggregate campus counts across visible reports only (no personal data).
+         */
+        PublicStatsResponse: {
+            /** Items Reunited Last 30 Days */
+            items_reunited_last_30_days: number;
+            /** Total Lost */
+            total_lost: number;
+            /** Total Found */
+            total_found: number;
         };
         /** RegisterRequest */
         RegisterRequest: {
@@ -3793,6 +3825,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_public_stats_api_stats_public_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicStatsResponse"];
                 };
             };
         };

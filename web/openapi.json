@@ -3131,6 +3131,33 @@
         }
       }
     },
+    "/api/stats/public": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Authenticated campus summary counts (visible reports only)",
+        "description": "Return non-personal aggregate counts for visible reports and recent reunions.",
+        "operationId": "get_public_stats_api_stats_public_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicStatsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "summary": "Health Check",
@@ -4549,6 +4576,30 @@
         "type": "object",
         "title": "ProfileUpdateRequest",
         "description": "Update editable profile fields."
+      },
+      "PublicStatsResponse": {
+        "properties": {
+          "items_reunited_last_30_days": {
+            "type": "integer",
+            "title": "Items Reunited Last 30 Days"
+          },
+          "total_lost": {
+            "type": "integer",
+            "title": "Total Lost"
+          },
+          "total_found": {
+            "type": "integer",
+            "title": "Total Found"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items_reunited_last_30_days",
+          "total_lost",
+          "total_found"
+        ],
+        "title": "PublicStatsResponse",
+        "description": "Aggregate campus counts across visible reports only (no personal data)."
       },
       "RegisterRequest": {
         "properties": {
