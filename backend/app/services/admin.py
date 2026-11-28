@@ -216,6 +216,16 @@ async def admin_change_report_status(
         before=before,
         after=after,
     )
+    if before["status"] != ReportStatus.RESOLVED.value and new_status == ReportStatus.RESOLVED.value:
+        from app.services.report import resolve_confirmed_counterparts
+
+        await resolve_confirmed_counterparts(
+            db,
+            report=report,
+            actor=actor,
+            reason=reason,
+            action_name="report.admin_status_change",
+        )
     await db.commit()
     await db.refresh(report)
     return report

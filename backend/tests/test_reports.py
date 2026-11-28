@@ -1370,3 +1370,101 @@ async def test_delete_report_with_rejected_match_no_notification(
         )
     )).scalar_one_or_none()
     assert notif is None
+
+
+@pytest.mark.asyncio
+async def test_resolve_report_owner_cascades_counterpart_audit_notification_and_closes_chat(
+    client: AsyncClient,
+    test_user: User,
+    user_token: str,
+    test_user2: User,
+    user2_token: str,
+    db_session: AsyncSession,
+):
+    """Resolving a report with a confirmed match resolves counterpart, writes both audit logs, notifies counterpart owner, and closes chat."""
+    from app.models.conversation import Conversation
+    from app.models.notification import Notification
+
+    lost_rep = Report(
+        id=uuid4(),
+        user_id=test_user.id,
+        type="lost",
+        name="Lost MacBook",
+        description="Silver MacBook Pro 14",
+        category="electronics",
+        location="Library",
+        event_date=date.today(),
+        status="matched",
+        moderation_state="visible",
+    )
+    found_rep = Report(
+        id=uuid4(),
+        user_id=test_user2.id,
+        type="found",
+        name="Found MacBook",
+        description="Silver laptop found in library",
+        category="electronics",
+        location="Library",
+        event_date=date.today(),
+        status="matched",
+        moderation_state="visible",
+    )
+    db_session.add_all([lost_rep, found_rep])
+    await db_session.commit()
+
+    match = Match(
+        id=uuid4(),
+        lost_report_id=lost_rep.id,
+        found_report_id=found_rep.id,
+        score=0.92,
+        text_score=0.90,
+        status=MatchStatus.CONFIRMED.value,
+    )
+    db_session.add(match)
+    await db_session.flush()
+
+    convo = Conversation(id=uuid4(), match_id=match.id)
+    db_session.add(convo)
+    await db_session.commit()
+
+    # Owner of lost report marks it resolved
+    res = await client.patch(
+        f"/api/reports/{lost_rep.id}",
+        json={"status": "resolved"},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] == "resolved"
+
+    # Counterpart report is also marked resolved in the same transaction
+    await db_session.refresh(found_rep)
+    assert found_rep.status == "resolved"
+
+    # Audit logs exist for BOTH reports
+    audits = (await db_session.execute(
+        select(AuditLog).where(
+            AuditLog.entity_id.in_([lost_rep.id, found_rep.id]),
+            AuditLog.action == "report.status_changed",
+        )
+    )).scalars().all()
+    audited_ids = {a.entity_id for a in audits}
+    assert lost_rep.id in audited_ids
+    assert found_rep.id in audited_ids
+
+    # Counterpart owner received an in-app notification
+    notif = (await db_session.execute(
+        select(Notification).where(
+            Notification.user_id == test_user2.id,
+            Notification.type == "report_resolved",
+        )
+    )).scalar_one_or_none()
+    assert notif is not None
+    assert notif.payload["report_id"] == str(found_rep.id)
+
+    # Chat is now closed
+    conv_res = await client.get(
+        f"/api/conversations/{convo.id}",
+        headers={"Authorization": f"Bearer {user2_token}"},
+    )
+    assert conv_res.status_code == 200
+    assert conv_res.json()["is_closed"] is True

@@ -753,3 +753,60 @@ async def test_admin_cannot_deactivate_deleted_user(
     )
     assert resp.status_code == 400
     assert "DELETED" in resp.json()["detail"]
+
+
+async def test_admin_resolve_report_cascades_counterpart_audit_notification_and_closes_chat(
+    client: AsyncClient,
+    admin_tok: str,
+    db_session: AsyncSession,
+):
+    """Admin resolving a report with a confirmed match resolves counterpart, logs both audits, notifies owner, and closes chat."""
+    from sqlalchemy import select
+    from app.models.conversation import Conversation
+    from app.models.notification import Notification
+
+    owner1 = await _make_user(db_session, email="res_owner1@test.com")
+    owner2 = await _make_user(db_session, email="res_owner2@test.com")
+    owner2_tok = create_access_token(owner2.id, owner2.role, owner2.token_version)
+
+    lost_rep = await _make_report(db_session, user=owner1, name="Admin Lost Keys", type="lost", status="matched")
+    found_rep = await _make_report(db_session, user=owner2, name="Admin Found Keys", type="found", status="matched")
+    match = await _make_match(db_session, lost_report=lost_rep, found_report=found_rep, status="confirmed")
+
+    convo = Conversation(id=uuid4(), match_id=match.id)
+    db_session.add(convo)
+    await db_session.commit()
+
+    resp = await client.patch(
+        f"/api/admin/reports/{lost_rep.id}/status",
+        json={"status": "resolved", "reason": "Confirmed returned at security desk"},
+        headers=_auth(admin_tok),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "resolved"
+
+    await db_session.refresh(found_rep)
+    assert found_rep.status == "resolved"
+
+    # Both reports have audit log rows
+    audits = (await db_session.execute(
+        select(AuditLog).where(
+            AuditLog.entity_id.in_([lost_rep.id, found_rep.id]),
+            AuditLog.action == "report.admin_status_change",
+        )
+    )).scalars().all()
+    assert {a.entity_id for a in audits} == {lost_rep.id, found_rep.id}
+
+    # Counterpart owner received notification
+    notif = (await db_session.execute(
+        select(Notification).where(
+            Notification.user_id == owner2.id,
+            Notification.type == "report_resolved",
+        )
+    )).scalar_one_or_none()
+    assert notif is not None
+
+    # Chat conversation is closed
+    conv_res = await client.get(f"/api/conversations/{convo.id}", headers=_auth(owner2_tok))
+    assert conv_res.status_code == 200
+    assert conv_res.json()["is_closed"] is True

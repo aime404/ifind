@@ -344,6 +344,15 @@ async def update_report(
         after=after_state,
     )
 
+    if before_state["status"] != ReportStatus.RESOLVED.value and after_state["status"] == ReportStatus.RESOLVED.value:
+        await resolve_confirmed_counterparts(
+            db,
+            report=report,
+            actor=user,
+            reason=reason,
+            action_name=action,
+        )
+
     await db.commit()
     await db.refresh(report)
 
@@ -358,6 +367,73 @@ async def update_report(
                 logging.getLogger("ifind.matching").warning("Matching trigger failed on update: %s", e)
 
     return await get_report_by_id(db, report.id, current_user=user)
+
+
+async def resolve_confirmed_counterparts(
+    db: AsyncSession,
+    *,
+    report: Report,
+    actor: User,
+    reason: str | None = None,
+    action_name: str = "report.status_changed",
+) -> None:
+    """Resolve counterpart reports for all confirmed matches referencing `report`.
+
+    Executed in the caller's database transaction prior to commit:
+    - Transitions counterpart report status to 'resolved'.
+    - Writes an audit log entry for the counterpart report.
+    - Sends a 'report_resolved' in-app notification to the counterpart owner.
+    - Leaves chat closed because `is_chat_closed` checks both reports resolved.
+    """
+    from app.services.notification import create_notification
+
+    matches_stmt = select(Match).where(
+        or_(
+            Match.lost_report_id == report.id,
+            Match.found_report_id == report.id,
+        ),
+        Match.status == MatchStatus.CONFIRMED.value,
+    )
+    confirmed_matches = list((await db.execute(matches_stmt)).scalars().all())
+    for match in confirmed_matches:
+        counterpart_id = (
+            match.found_report_id if match.lost_report_id == report.id else match.lost_report_id
+        )
+        counterpart = (
+            await db.execute(select(Report).where(Report.id == counterpart_id))
+        ).scalar_one_or_none()
+        if not counterpart:
+            continue
+
+        if counterpart.status != ReportStatus.RESOLVED.value:
+            counterpart_before = _report_to_dict(counterpart)
+            counterpart.status = ReportStatus.RESOLVED.value
+            counterpart_after = _report_to_dict(counterpart)
+
+            await write_audit_log(
+                db,
+                actor_id=actor.id,
+                action=action_name,
+                entity_type="report",
+                entity_id=counterpart.id,
+                reason=reason,
+                before=counterpart_before,
+                after=counterpart_after,
+            )
+
+        if counterpart.user_id != actor.id:
+            await create_notification(
+                db,
+                user_id=counterpart.user_id,
+                type="report_resolved",
+                title_key="notification.report_resolved",
+                payload={
+                    "match_id": str(match.id),
+                    "report_id": str(counterpart.id),
+                    "other_report_id": str(report.id),
+                    "report_name": counterpart.name,
+                },
+            )
 
 
 async def _reset_counterpart_reports(
