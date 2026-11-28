@@ -96,7 +96,7 @@ Inside `web/`:
 | `npm run gen-types` | Exports backend OpenAPI schema and generates typed TypeScript bindings in `src/api/schema.d.ts` without starting the server |
 | `npm run preview` | Previews the production build locally |
 
-### Features in Phase 7a
+### Features in Phase 7 & 8
 
 - **Typed API Client**: Built using `openapi-fetch` + `openapi-typescript` for complete type safety against the backend.
 - **Multilingual (i18n)**: English (`en`), French (`fr`), and Kinyarwanda (`rw`) supported throughout the UI and error codes.
@@ -106,6 +106,10 @@ Inside `web/`:
 - **Report Details**: Item photo, metadata, description, author information (name & avatar only), and owner actions.
 - **Create Report**: Lost/Found toggle, 9 categories, location, date, and optional photo upload with client-side validation (JPEG/PNG/WebP, ≤ 5 MB) and instant preview.
 - **My Reports**: Status tabs (All, Lost, Found, Active, Resolved), edit reports, delete with confirmation, and mark resolved when eligible.
+- **Matches & Notifications**: Bell dropdown + `/notifications` page with auto-refetch, `/matches` list and side-by-side `/matches/:id` comparison with role-based actions (finder confirms, lost-owner expresses interest, either party declines).
+- **Real-Time Chat**: `/chat` WebSocket messaging (JWT sent in first `{"type": "auth", "token": ...}` message rather than URL query string), exponential backoff auto-reconnect, read receipts, 1000-character counter, and phone visibility gated by user preference.
+- **Profile & Settings**: Edit profile, upload/replace/remove avatar, change email via verification code, change password, language/theme/notification preferences, activity summary, and account deletion.
+- **Admin Dashboard (`/admin/*`)**: Role-gated (non-admins receive 403) with responsive sidebar for Overview (stats + Recharts visualizations), Reports moderation (hide/flag/duplicate/restore/status/delete with required reason modals), Matches oversight, Users management & activity inspection, Audit Log viewer with JSON diff expansion and authenticated CSV blob export, and System info.
 
 ---
 

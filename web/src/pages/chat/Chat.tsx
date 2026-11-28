@@ -166,7 +166,7 @@ export const Chat: React.FC = () => {
       const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8000';
       const wsProtocol = apiBase.startsWith('https') ? 'wss:' : 'ws:';
       const hostPart = apiBase.replace(/^https?:\/\//, '');
-      const wsUrl = `${wsProtocol}//${hostPart}/api/ws/chat/${conversationId}?token=${encodeURIComponent(token)}`;
+      const wsUrl = `${wsProtocol}//${hostPart}/api/ws/chat/${conversationId}`;
 
       setWsStatus('connecting');
 
@@ -179,18 +179,24 @@ export const Chat: React.FC = () => {
             ws.close();
             return;
           }
-          setWsStatus('connected');
-          reconnectAttemptsRef.current = 0;
-          setRateLimitError(null);
-
-          // Send read signal
-          ws.send(JSON.stringify({ type: 'read' }));
+          // Authenticate as the very first message (never pass JWT in URL query string)
+          ws.send(JSON.stringify({ type: 'auth', token }));
         };
 
         ws.onmessage = (event) => {
           if (!isSubscribed) return;
           try {
             const data = JSON.parse(event.data);
+
+            if (data.type === 'auth_ok') {
+              setWsStatus('connected');
+              reconnectAttemptsRef.current = 0;
+              setRateLimitError(null);
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'read' }));
+              }
+              return;
+            }
 
             if (data.type === 'new_message' && data.message) {
               const msg: ChatMessage = {

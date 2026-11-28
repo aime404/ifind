@@ -347,3 +347,133 @@ input::placeholder, textarea::placeholder {
 .animate-pulse {
   animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
+
+/* Admin & Table Responsive Helpers */
+.table-container {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-card);
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  min-width: 720px;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 0.8rem 1rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: middle;
+}
+
+.admin-table th {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  background-color: var(--bg-subtle);
+  white-space: nowrap;
+}
+
+.admin-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.admin-table tbody tr:hover {
+  background-color: var(--bg-subtle);
+}
+
+.admin-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.admin-sidebar {
+  display: flex;
+  flex-direction: row;
+  overflow-x: auto;
+  gap: 0.4rem;
+  padding: 0.75rem;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+}
+
+.admin-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: var(--radius-md);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: all var(--transition-fast);
+}
+
+.admin-nav-link:hover {
+  background-color: var(--bg-subtle);
+  color: var(--text-main);
+}
+
+.admin-nav-link.active {
+  background-color: var(--primary-light);
+  color: var(--primary-text);
+}
+
+.admin-content {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (min-width: 960px) {
+  .admin-shell {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+
+  .admin-sidebar {
+    flex-direction: column;
+    width: 230px;
+    flex-shrink: 0;
+    position: sticky;
+    top: 5.5rem;
+    padding: 1rem 0.75rem;
+  }
+}
+
+.badge-status-under_review {
+  background-color: var(--status-submitted-bg);
+  color: var(--status-submitted-text);
+}
+
+.badge-mod-visible {
+  background-color: var(--status-found-bg);
+  color: var(--status-found-text);
+}
+
+.badge-mod-hidden {
+  background-color: var(--status-closed-bg);
+  color: var(--status-closed-text);
+}
+
+.badge-mod-flagged {
+  background-color: var(--status-matched-bg);
+  color: var(--status-matched-text);
+}
+
+.badge-mod-duplicate {
+  background-color: var(--status-lost-bg);
+  color: var(--status-lost-text);
+}

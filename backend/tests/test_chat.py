@@ -272,20 +272,44 @@ async def test_mark_conversation_messages_as_read(
 # ────────────────────────── WebSocket Chat Tests ──────────────────────────────
 
 
+def _ws_auth(ws, token: str):
+    """Authenticate a newly opened WebSocket by sending JWT as the first message."""
+    ws.send_json({"type": "auth", "token": token})
+    ack = ws.receive_json()
+    assert ack["type"] == "auth_ok"
+    return ack
+
+
 def test_ws_rejects_invalid_token(
     sync_client: TestClient,
     test_user: User,
     test_user2: User,
     db_session: AsyncSession,
 ):
-    """Connecting to WebSocket with an invalid token is rejected."""
-    # Run async setup inside synchronous test using asyncio
+    """Connecting to WebSocket with an invalid token in first auth message is rejected."""
     import asyncio
     _, convo = asyncio.run(_create_active_chat_setup(db_session, test_user, test_user2))
 
     with pytest.raises((WebSocketDisconnect, Exception)):
-        with sync_client.websocket_connect(f"/api/ws/chat/{convo.id}?token=invalid-junk-token"):
-            pass
+        with sync_client.websocket_connect(f"/api/ws/chat/{convo.id}") as ws:
+            ws.send_json({"type": "auth", "token": "invalid-junk-token"})
+            ws.receive_json()
+
+
+def test_ws_rejects_non_auth_first_message(
+    sync_client: TestClient,
+    test_user: User,
+    test_user2: User,
+    db_session: AsyncSession,
+):
+    """Sending a non-auth message first (even with query token) is rejected."""
+    import asyncio
+    _, convo = asyncio.run(_create_active_chat_setup(db_session, test_user, test_user2))
+
+    with pytest.raises((WebSocketDisconnect, Exception)):
+        with sync_client.websocket_connect(f"/api/ws/chat/{convo.id}?token=should-ignore") as ws:
+            ws.send_json({"type": "message", "body": "unauthenticated"})
+            ws.receive_json()
 
 
 def test_ws_rejects_outdated_token_version(
@@ -302,8 +326,9 @@ def test_ws_rejects_outdated_token_version(
     outdated_token = create_access_token(test_user.id, test_user.role, token_version=99)
 
     with pytest.raises((WebSocketDisconnect, Exception)):
-        with sync_client.websocket_connect(f"/api/ws/chat/{convo.id}?token={outdated_token}"):
-            pass
+        with sync_client.websocket_connect(f"/api/ws/chat/{convo.id}") as ws:
+            ws.send_json({"type": "auth", "token": outdated_token})
+            ws.receive_json()
 
 
 def test_ws_rejects_non_participant(
@@ -326,8 +351,9 @@ def test_ws_rejects_non_participant(
     token3 = create_access_token(user3.id, user3.role, user3.token_version)
 
     with pytest.raises((WebSocketDisconnect, Exception)):
-        with sync_client.websocket_connect(f"/api/ws/chat/{convo.id}?token={token3}"):
-            pass
+        with sync_client.websocket_connect(f"/api/ws/chat/{convo.id}") as ws:
+            ws.send_json({"type": "auth", "token": token3})
+            ws.receive_json()
 
 
 def test_ws_send_and_receive_message(
@@ -342,11 +368,12 @@ def test_ws_send_and_receive_message(
     import asyncio
     _, convo = asyncio.run(_create_active_chat_setup(db_session, test_user, test_user2))
 
-    url1 = f"/api/ws/chat/{convo.id}?token={user_token}"
-    url2 = f"/api/ws/chat/{convo.id}?token={user2_token}"
+    url = f"/api/ws/chat/{convo.id}"
 
-    with sync_client.websocket_connect(url1) as ws1:
-        with sync_client.websocket_connect(url2) as ws2:
+    with sync_client.websocket_connect(url) as ws1:
+        _ws_auth(ws1, user_token)
+        with sync_client.websocket_connect(url) as ws2:
+            _ws_auth(ws2, user2_token)
             # User 1 sends message with special chars to test HTML escaping
             ws1.send_json({"type": "message", "body": "Hello <script>alert(1)</script> & welcome!"})
 
@@ -380,8 +407,9 @@ def test_ws_message_too_long_rejected(
     import asyncio
     _, convo = asyncio.run(_create_active_chat_setup(db_session, test_user, test_user2))
 
-    url = f"/api/ws/chat/{convo.id}?token={user_token}"
+    url = f"/api/ws/chat/{convo.id}"
     with sync_client.websocket_connect(url) as ws:
+        _ws_auth(ws, user_token)
         long_body = "x" * 1001
         ws.send_json({"type": "message", "body": long_body})
 
@@ -404,8 +432,9 @@ def test_ws_rate_limiting_enforced(
     chat_rate_limiter.reset_all()
     monkeypatch.setattr(chat_rate_limiter, "window_seconds", 180.0)
 
-    url = f"/api/ws/chat/{convo.id}?token={user_token}"
+    url = f"/api/ws/chat/{convo.id}"
     with sync_client.websocket_connect(url) as ws:
+        _ws_auth(ws, user_token)
         # Max limit is 5 messages per 3s
         for i in range(5):
             ws.send_json({"type": "message", "body": f"Rapid msg {i}"})
@@ -432,8 +461,9 @@ def test_ws_closed_chat_on_rejected_match(
         _create_active_chat_setup(db_session, test_user, test_user2, match_status=MatchStatus.REJECTED.value)
     )
 
-    url = f"/api/ws/chat/{convo.id}?token={user_token}"
+    url = f"/api/ws/chat/{convo.id}"
     with sync_client.websocket_connect(url) as ws:
+        _ws_auth(ws, user_token)
         ws.send_json({"type": "message", "body": "Can I still reply?"})
         err = ws.receive_json()
         assert err["type"] == "error"
@@ -460,8 +490,9 @@ def test_ws_closed_chat_when_both_reports_resolved(
         )
     )
 
-    url = f"/api/ws/chat/{convo.id}?token={user_token}"
+    url = f"/api/ws/chat/{convo.id}"
     with sync_client.websocket_connect(url) as ws:
+        _ws_auth(ws, user_token)
         ws.send_json({"type": "message", "body": "Are we done?"})
         err = ws.receive_json()
         assert err["type"] == "error"
@@ -489,11 +520,12 @@ def test_ws_read_receipt_broadcast(
     db_session.add(msg)
     asyncio.run(db_session.commit())
 
-    url1 = f"/api/ws/chat/{convo.id}?token={user_token}"
-    url2 = f"/api/ws/chat/{convo.id}?token={user2_token}"
+    url = f"/api/ws/chat/{convo.id}"
 
-    with sync_client.websocket_connect(url1) as ws1:
-        with sync_client.websocket_connect(url2) as ws2:
+    with sync_client.websocket_connect(url) as ws1:
+        _ws_auth(ws1, user_token)
+        with sync_client.websocket_connect(url) as ws2:
+            _ws_auth(ws2, user2_token)
             # User 2 sends read ack
             ws2.send_json({"type": "read"})
 
@@ -517,8 +549,9 @@ def test_notification_created_only_when_recipient_offline(
     _, convo = asyncio.run(_create_active_chat_setup(db_session, test_user, test_user2))
 
     # Case 1: Recipient (User 2) is OFFLINE (not connected to WS)
-    url1 = f"/api/ws/chat/{convo.id}?token={user_token}"
-    with sync_client.websocket_connect(url1) as ws1:
+    url = f"/api/ws/chat/{convo.id}"
+    with sync_client.websocket_connect(url) as ws1:
+        _ws_auth(ws1, user_token)
         ws1.send_json({"type": "message", "body": "Message while Bob is offline"})
         _ = ws1.receive_json()  # drain echo
 
@@ -532,9 +565,10 @@ def test_notification_created_only_when_recipient_offline(
     assert len(notifs_offline) == 1
 
     # Case 2: Recipient (User 2) is ONLINE on WS
-    url2 = f"/api/ws/chat/{convo.id}?token={user2_token}"
-    with sync_client.websocket_connect(url1) as ws1:
-        with sync_client.websocket_connect(url2) as ws2:
+    with sync_client.websocket_connect(url) as ws1:
+        _ws_auth(ws1, user_token)
+        with sync_client.websocket_connect(url) as ws2:
+            _ws_auth(ws2, user2_token)
             ws1.send_json({"type": "message", "body": "Message while Bob is online"})
             _ = ws1.receive_json()
             _ = ws2.receive_json()

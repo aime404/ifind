@@ -24,6 +24,15 @@ import { Chat } from './pages/chat/Chat';
 import { Notifications } from './pages/Notifications';
 import { Profile } from './pages/profile/Profile';
 import { NotFound } from './pages/NotFound';
+import { AdminRoute } from './components/AdminRoute';
+import { AdminLayout } from './pages/admin/AdminLayout';
+import { AdminOverview } from './pages/admin/AdminOverview';
+import { AdminReports } from './pages/admin/AdminReports';
+import { AdminMatches } from './pages/admin/AdminMatches';
+import { AdminMatchDetail } from './pages/admin/AdminMatchDetail';
+import { AdminUsers } from './pages/admin/AdminUsers';
+import { AdminAuditLogs } from './pages/admin/AdminAuditLogs';
+import { AdminSystem } from './pages/admin/AdminSystem';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -123,6 +132,24 @@ export const App: React.FC = () => {
                         </ProtectedRoute>
                       }
                     />
+
+                    {/* Admin Routes */}
+                    <Route
+                      path="/admin"
+                      element={
+                        <AdminRoute>
+                          <AdminLayout />
+                        </AdminRoute>
+                      }
+                    >
+                      <Route index element={<AdminOverview />} />
+                      <Route path="reports" element={<AdminReports />} />
+                      <Route path="matches" element={<AdminMatches />} />
+                      <Route path="matches/:id" element={<AdminMatchDetail />} />
+                      <Route path="users" element={<AdminUsers />} />
+                      <Route path="audit-logs" element={<AdminAuditLogs />} />
+                      <Route path="system" element={<AdminSystem />} />
+                    </Route>
 
                     {/* Auth Routes */}
                     <Route path="/login" element={<Login />} />

@@ -17,6 +17,7 @@ import {
   X,
   GitCompare,
   MessageSquare,
+  ShieldCheck,
 } from 'lucide-react';
 import { NotificationBell } from './NotificationBell';
 
@@ -200,6 +201,22 @@ export const Navbar: React.FC = () => {
                 <MessageSquare size={16} />
                 {t('nav.chat', 'Chat')}
               </Link>
+
+              {user?.role === 'admin' && (
+                <Link
+                  to="/admin"
+                  className="btn btn-secondary"
+                  style={{
+                    backgroundColor: isActive('/admin') ? 'var(--primary-light)' : 'transparent',
+                    borderColor: isActive('/admin') ? 'var(--primary-border)' : 'transparent',
+                    color: isActive('/admin') ? 'var(--primary-text)' : 'var(--text-main)',
+                    fontSize: '0.875rem',
+                  }}
+                >
+                  <ShieldCheck size={16} />
+                  {t('nav.admin', 'Admin')}
+                </Link>
+              )}
             </>
           )}
         </nav>
@@ -528,6 +545,17 @@ export const Navbar: React.FC = () => {
                 <MessageSquare size={17} />
                 {t('nav.chat', 'Chat')}
               </Link>
+
+              {user?.role === 'admin' && (
+                <Link
+                  to="/admin"
+                  className="btn btn-secondary"
+                  style={{ justifyContent: 'flex-start', fontSize: '0.9rem' }}
+                >
+                  <ShieldCheck size={17} />
+                  {t('nav.admin', 'Admin')}
+                </Link>
+              )}
             </>
           )}
 

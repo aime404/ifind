@@ -55,9 +55,17 @@ class ConnectionManager:
         self.active_connections: dict[UUID, dict[UUID, WebSocket]] = defaultdict(dict)
         self._lock = asyncio.Lock()
 
-    async def connect(self, conversation_id: UUID, user_id: UUID, websocket: WebSocket) -> None:
-        """Accept WebSocket and store connection."""
-        await websocket.accept()
+    async def connect(
+        self,
+        conversation_id: UUID,
+        user_id: UUID,
+        websocket: WebSocket,
+        *,
+        accept: bool = True,
+    ) -> None:
+        """Register active WebSocket connection (optionally accepting handshake first)."""
+        if accept:
+            await websocket.accept()
         async with self._lock:
             self.active_connections[conversation_id][user_id] = websocket
         logger.debug("User %s connected to conversation %s", user_id, conversation_id)

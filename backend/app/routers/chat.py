@@ -1,5 +1,6 @@
 """Chat router — REST endpoints for conversations & history and WebSocket endpoint for real-time chat."""
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from uuid import UUID
@@ -192,9 +193,39 @@ async def _authenticate_ws(
 async def websocket_chat_endpoint(
     websocket: WebSocket,
     conversation_id: UUID,
-    token: str | None = Query(default=None),
 ):
-    """Authenticated real-time WebSocket chat endpoint for match conversations."""
+    """Authenticated real-time WebSocket chat endpoint for match conversations.
+
+    Expects the client to send `{"type": "auth", "token": "<jwt>"}` as the first
+    message after connecting (never passed in the URL query string).
+    """
+    await websocket.accept()
+
+    token: str | None = None
+    auth_header = websocket.headers.get("authorization")
+    if auth_header and auth_header.lower().startswith("bearer "):
+        token = auth_header.split(" ", 1)[1]
+
+    if not token:
+        try:
+            first_msg = await asyncio.wait_for(websocket.receive_json(), timeout=10.0)
+        except (TimeoutError, WebSocketDisconnect, Exception):
+            try:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            except Exception:
+                pass
+            return
+
+        if not isinstance(first_msg, dict) or first_msg.get("type") != "auth":
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+
+        raw_token = first_msg.get("token")
+        if not isinstance(raw_token, str) or not raw_token.strip():
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+        token = raw_token.strip()
+
     async with async_session_factory() as db:
         user = await _authenticate_ws(websocket, token, db)
         if not user:
@@ -209,8 +240,11 @@ async def websocket_chat_endpoint(
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
 
-    # Accept and register connection
-    await chat_manager.connect(conversation_id, user.id, websocket)
+    # Register already-accepted connection and acknowledge auth
+    await chat_manager.connect(conversation_id, user.id, websocket, accept=False)
+    await chat_manager.send_personal_message(
+        {"type": "auth_ok", "user_id": str(user.id)}, websocket
+    )
 
     try:
         while True:

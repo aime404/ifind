@@ -74,24 +74,79 @@ const renderChat = () => {
 };
 
 describe('Chat Component - Rendering, Character Limit & States', () => {
+  let wsUrls: string[] = [];
+  let wsSentMessages: string[] = [];
+
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+    wsUrls = [];
+    wsSentMessages = [];
 
     // Mock window.WebSocket
     class MockWebSocket {
       readyState = 1; // OPEN
-      onopen = () => {};
-      onmessage = () => {};
-      onclose = () => {};
-      onerror = () => {};
-      send = vi.fn();
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      send = vi.fn((payload: string) => {
+        wsSentMessages.push(payload);
+        try {
+          const parsed = JSON.parse(payload);
+          if (parsed.type === 'auth') {
+            setTimeout(() => {
+              this.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) });
+            }, 5);
+          }
+        } catch {
+          // ignore
+        }
+      });
       close = vi.fn();
-      constructor() {
+      constructor(url: string) {
+        wsUrls.push(url);
         setTimeout(() => this.onopen?.(), 10);
       }
     }
     vi.stubGlobal('WebSocket', MockWebSocket);
+  });
+
+  it('sends JWT in the first WebSocket message instead of URL query string', async () => {
+    vi.spyOn(apiClient, 'GET').mockImplementation((path: string) => {
+      if (path === '/api/conversations') {
+        return Promise.resolve({
+          data: { items: [mockConversation], total: 1, page: 1, limit: 50, total_pages: 1 },
+          error: undefined,
+          response: new Response(),
+        } as any);
+      }
+      return Promise.resolve({
+        data: { items: [], total: 0, page: 1, limit: 50, total_pages: 1 },
+        error: undefined,
+        response: new Response(),
+      } as any);
+    });
+
+    vi.spyOn(apiClient, 'POST').mockResolvedValue({
+      data: { marked_read: 0 },
+      error: undefined,
+      response: new Response(),
+    } as any);
+
+    renderChat();
+
+    await waitFor(() => {
+      expect(wsUrls.length).toBeGreaterThan(0);
+      expect(wsSentMessages.length).toBeGreaterThan(0);
+    });
+
+    expect(wsUrls[0]).not.toContain('token=');
+    expect(wsUrls[0]).not.toContain('test-jwt-token');
+    expect(JSON.parse(wsSentMessages[0])).toEqual({
+      type: 'auth',
+      token: 'test-jwt-token',
+    });
   });
 
   it('renders messages as plain text without executing or parsing HTML markup', async () => {
