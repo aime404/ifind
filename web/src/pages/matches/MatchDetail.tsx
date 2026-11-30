@@ -13,13 +13,72 @@ import {
   MessageSquare,
   AlertCircle,
   User as UserIcon,
+  Sparkles,
 } from 'lucide-react';
+import { motion } from 'framer-motion';
 import { apiClient } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Badge } from '../../components/Badge';
 import { Modal } from '../../components/Modal';
 import { LoadingSkeleton } from '../../components/LoadingSkeleton';
+import { PageTransition, SuccessAnimation } from '../../components/Motion';
+
+const ScoreRing: React.FC<{ score: number; label: string }> = ({ score, label }) => {
+  const pct = Math.round(score * 100);
+  const isHigh = score >= 0.75;
+  const radius = 32;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - (pct / 100) * circumference;
+  const ringColor = isHigh ? 'var(--amber)' : 'var(--primary)';
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem' }}>
+      <div style={{ position: 'relative', width: '82px', height: '82px' }}>
+        <svg width="82" height="82" viewBox="0 0 82 82" aria-label={`${label}: ${pct}%`}>
+          <circle cx="41" cy="41" r={radius} fill="none" stroke="var(--border-color)" strokeWidth="6" />
+          <motion.circle
+            cx="41"
+            cy="41"
+            r={radius}
+            fill="none"
+            stroke={ringColor}
+            strokeWidth="6"
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            initial={{ strokeDashoffset: circumference }}
+            animate={{ strokeDashoffset }}
+            transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+            transform="rotate(-90 41 41)"
+          />
+        </svg>
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <span
+            style={{
+              fontSize: '1.15rem',
+              fontWeight: 800,
+              color: isHigh ? 'var(--amber-text)' : 'var(--primary-text)',
+            }}
+          >
+            {pct}%
+          </span>
+        </div>
+      </div>
+      <span style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+        {label}
+      </span>
+    </div>
+  );
+};
 
 export const MatchDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -136,6 +195,7 @@ export const MatchDetail: React.FC = () => {
   const isPending = match.status === 'pending';
   const isConfirmed = match.status === 'confirmed';
   const isRejected = match.status === 'rejected';
+  const isReunited = lost?.status === 'resolved' && found?.status === 'resolved';
 
   const formatScore = (val: number) => `${Math.round(val * 100)}%`;
 
@@ -178,10 +238,10 @@ export const MatchDetail: React.FC = () => {
               fontWeight: 800,
               letterSpacing: '0.05em',
               textTransform: 'uppercase',
-              color: type === 'lost' ? 'var(--danger)' : 'var(--success)',
-              backgroundColor: type === 'lost' ? '#fee2e2' : '#dcfce7',
-              padding: '0.2rem 0.5rem',
-              borderRadius: 'var(--radius-sm)',
+              color: type === 'lost' ? 'var(--status-lost-text)' : 'var(--status-found-text)',
+              backgroundColor: type === 'lost' ? 'var(--status-lost-bg)' : 'var(--status-found-bg)',
+              padding: '0.2rem 0.6rem',
+              borderRadius: 'var(--radius-full)',
             }}
           >
             {type === 'lost' ? t('reports.typeLost', 'Lost Item') : t('reports.typeFound', 'Found Item')}
@@ -345,135 +405,176 @@ export const MatchDetail: React.FC = () => {
   };
 
   return (
-    <div className="container" style={{ padding: '2rem 1rem', maxWidth: '1000px', margin: '0 auto' }}>
-      {/* Top back navigation */}
-      <div style={{ marginBottom: '1.25rem' }}>
-        <Link
-          to="/matches"
+    <PageTransition>
+      <div className="container" style={{ padding: '2rem 1.25rem', maxWidth: '1080px', margin: '0 auto' }}>
+        {/* Top back navigation */}
+        <div style={{ marginBottom: '1.25rem' }}>
+          <Link
+            to="/matches"
+            className="btn btn-secondary btn-pill"
+            style={{ fontSize: '0.85rem' }}
+          >
+            <ArrowLeft size={16} />
+            <span>{t('matches.backToMatches', 'Back to Matches')}</span>
+          </Link>
+        </div>
+
+        {/* Reunited Celebration Banner */}
+        {isReunited && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.97 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="card"
+            style={{
+              marginBottom: '1.25rem',
+              padding: '1.15rem 1.4rem',
+              backgroundColor: 'var(--amber-bg)',
+              borderColor: 'var(--amber-border)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.85rem',
+            }}
+          >
+            <div
+              style={{
+                width: '40px',
+                height: '40px',
+                borderRadius: '50%',
+                backgroundColor: 'var(--bg-card)',
+                color: 'var(--amber)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Sparkles size={20} />
+            </div>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--amber-text)' }}>
+                {t('matches.reunitedTitle', 'Reunited!')}
+              </div>
+              <div style={{ fontSize: '0.85rem', color: 'var(--text-main)' }}>
+                {t('matches.reunitedDesc', 'Both reports have been marked resolved and this item is back with its owner.')}
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {/* Match Header / Score Banner */}
+        <div
+          className="card"
           style={{
-            display: 'inline-flex',
+            padding: '1.5rem',
+            marginBottom: '1.5rem',
+            display: 'flex',
             alignItems: 'center',
-            gap: '0.4rem',
-            color: 'var(--text-muted)',
-            textDecoration: 'none',
-            fontSize: '0.875rem',
-            fontWeight: 500,
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '1rem',
+            borderLeft: `4px solid ${match.score >= 0.75 ? 'var(--amber)' : 'var(--primary)'}`,
           }}
         >
-          <ArrowLeft size={16} />
-          <span>{t('matches.backToMatches', 'Back to Matches')}</span>
-        </Link>
-      </div>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
+              <h1 style={{ fontSize: '1.4rem', fontWeight: 800, margin: 0, color: 'var(--text-main)' }}>
+                {t('matches.comparisonTitle', 'Item Comparison')}
+              </h1>
+              <Badge
+                variant={
+                  match.status === 'confirmed' ? 'success' : match.status === 'rejected' ? 'error' : 'warning'
+                }
+              >
+                {t(`matches.status_${match.status}`, match.status.toUpperCase())}
+              </Badge>
+            </div>
+            <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-muted)' }}>
+              {t('matches.comparisonSubtitle', 'Review both reports below to confirm if this found item matches the lost item.')}
+            </p>
+          </div>
 
-      {/* Match Header / Score Banner */}
-      <div
-        className="card"
-        style={{
-          padding: '1.5rem',
-          marginBottom: '1.5rem',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          borderLeft: '4px solid var(--primary)',
-        }}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
-            <h1 style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0, color: 'var(--text-main)' }}>
-              {t('matches.comparisonTitle', 'Item Comparison')}
-            </h1>
-            <Badge
-              variant={
-                match.status === 'confirmed' ? 'success' : match.status === 'rejected' ? 'error' : 'warning'
-              }
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1.1rem' }}>
+            <ScoreRing score={match.score} label={t('matches.overallScore', 'Match Score')} />
+
+            <div
+              style={{
+                textAlign: 'center',
+                padding: '0.6rem 0.95rem',
+                backgroundColor: 'var(--bg-subtle)',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--border-color)',
+              }}
             >
-              {t(`matches.status_${match.status}`, match.status.toUpperCase())}
-            </Badge>
-          </div>
-          <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-            {t('matches.comparisonSubtitle', 'Review both reports below to confirm if this found item matches the lost item.')}
-          </p>
-        </div>
-
-        {/* Score Badges */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <div
-            style={{
-              textAlign: 'center',
-              padding: '0.5rem 1rem',
-              backgroundColor: 'var(--primary-light)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--primary-border)',
-            }}
-          >
-            <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--primary-text)', textTransform: 'uppercase' }}>
-              {t('matches.overallScore', 'Match Score')}
-            </div>
-            <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--primary-text)' }}>
-              {formatScore(match.score)}
-            </div>
-          </div>
-
-          <div
-            style={{
-              textAlign: 'center',
-              padding: '0.5rem 0.85rem',
-              backgroundColor: 'var(--bg-main)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border-color)',
-            }}
-          >
-            <div style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-              {t('matches.textScore', 'Text Match')}
-            </div>
-            <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-main)' }}>
-              {formatScore(match.text_score)}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Side-by-side comparison */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-          gap: '1.5rem',
-          marginBottom: '2rem',
-        }}
-      >
-        {renderReportPanel(lost, 'lost', !!isLostOwner)}
-        {renderReportPanel(found, 'found', !!isFoundOwner)}
-      </div>
-
-      {/* Actions Section based on Role & Status */}
-      <div
-        className="card"
-        style={{
-          padding: '1.5rem',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          backgroundColor: isConfirmed ? '#f0fdf4' : 'var(--bg-card)',
-          borderColor: isConfirmed ? '#bbf7d0' : 'var(--border-color)',
-        }}
-      >
-        {isConfirmed ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <CheckCircle size={24} style={{ color: 'var(--success)' }} />
-            <div>
-              <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#166534' }}>
-                {t('matches.confirmedStatusTitle', 'Match Confirmed!')}
+              <div style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                {t('matches.textScore', 'Text Match')}
               </div>
-              <div style={{ fontSize: '0.85rem', color: '#15803d' }}>
-                {t('matches.confirmedStatusDesc', 'Both parties can now coordinate recovery through secure in-app chat.')}
+              <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)' }}>
+                {formatScore(match.text_score)}
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Side-by-side comparison joined by animated score ring */}
+        <div className="match-comparison-grid" style={{ marginBottom: '2rem' }}>
+          {renderReportPanel(lost, 'lost', !!isLostOwner)}
+
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '0.75rem 0.5rem',
+              gap: '0.35rem',
+            }}
+          >
+            <div
+              className="glass-surface"
+              style={{
+                padding: '0.85rem 1rem',
+                borderRadius: 'var(--radius-xl)',
+                boxShadow: 'var(--shadow-md)',
+                borderColor: match.score >= 0.75 ? 'var(--amber-border)' : 'var(--border-color)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '0.25rem',
+              }}
+            >
+              <ScoreRing score={match.score} label={t('matches.overallScore', 'Match Score')} />
+            </div>
+          </div>
+
+          {renderReportPanel(found, 'found', !!isFoundOwner)}
+        </div>
+
+        {/* Actions Section based on Role & Status */}
+        <div
+          className="card"
+          style={{
+            padding: '1.5rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '1rem',
+            backgroundColor: isConfirmed ? 'var(--status-resolved-bg)' : 'var(--bg-card)',
+            borderColor: isConfirmed ? 'var(--status-found-border)' : 'var(--border-color)',
+          }}
+        >
+          {isConfirmed ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+              <SuccessAnimation show={true} size={44} />
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--status-resolved-text)' }}>
+                  {t('matches.confirmedStatusTitle', 'Match Confirmed!')}
+                </div>
+                <div style={{ fontSize: '0.85rem', color: 'var(--text-main)' }}>
+                  {t('matches.confirmedStatusDesc', 'Both parties can now coordinate recovery through secure in-app chat.')}
+                </div>
+              </div>
+            </div>
         ) : isRejected ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             <XCircle size={24} style={{ color: 'var(--danger)' }} />
@@ -538,8 +639,8 @@ export const MatchDetail: React.FC = () => {
                 <button
                   onClick={() => confirmMutation.mutate()}
                   disabled={confirmMutation.isPending}
-                  className="btn btn-primary"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', backgroundColor: '#16a34a' }}
+                  className="btn btn-success btn-pill"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}
                   data-testid="confirm-match-btn"
                 >
                   <CheckCircle size={16} />
@@ -600,8 +701,7 @@ export const MatchDetail: React.FC = () => {
             </button>
             <button
               type="button"
-              className="btn btn-primary"
-              style={{ backgroundColor: 'var(--danger)' }}
+              className="btn btn-danger btn-pill"
               disabled={rejectMutation.isPending}
               onClick={() => rejectMutation.mutate(rejectReason)}
               data-testid="confirm-reject-btn"
@@ -611,6 +711,7 @@ export const MatchDetail: React.FC = () => {
           </div>
         </div>
       </Modal>
-    </div>
+      </div>
+    </PageTransition>
   );
 };

@@ -106,7 +106,7 @@ export const MyReports: React.FC = () => {
   const resolvedCount = allItems.filter((i) => i.status === 'resolved').length;
 
   return (
-    <div className="fade-in">
+    <div className="container fade-in" style={{ paddingTop: '2rem' }}>
       {/* Header */}
       <div
         style={{
@@ -194,41 +194,18 @@ export const MyReports: React.FC = () => {
           }
         />
       ) : (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
-            gap: '1.5rem',
-          }}
-        >
+        <div className="browse-grid">
           {filteredItems.map((item) => (
             <div
               key={item.id}
-              className="card"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                padding: '0',
-                overflow: 'hidden',
-              }}
+              className={`report-card${item.status === 'resolved' ? ' is-resolved' : ''}`}
             >
               {/* Photo */}
-              <div
-                style={{
-                  height: '170px',
-                  backgroundColor: 'var(--bg-subtle)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  position: 'relative',
-                  overflow: 'hidden',
-                }}
-              >
+              <div className="report-card-media">
                 {item.image_url ? (
                   <img
                     src={item.image_url}
                     alt={item.name}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     loading="lazy"
                   />
                 ) : (
@@ -236,10 +213,10 @@ export const MyReports: React.FC = () => {
                 )}
 
                 <div style={{ position: 'absolute', top: '0.75rem', left: '0.75rem' }}>
-                  <Badge type={item.type as 'lost' | 'found'} />
+                  <Badge type={item.type as 'lost' | 'found'} frosted />
                 </div>
                 <div style={{ position: 'absolute', top: '0.75rem', right: '0.75rem' }}>
-                  <Badge status={item.status} />
+                  <Badge status={item.status} frosted />
                 </div>
               </div>
 

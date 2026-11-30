@@ -6,22 +6,37 @@ interface BadgeProps {
   status?: string;
   category?: string;
   variant?: 'success' | 'error' | 'warning' | 'info' | string;
+  frosted?: boolean;
   children?: React.ReactNode;
 }
 
-export const Badge: React.FC<BadgeProps> = ({ type, status, category, variant, children }) => {
+export const Badge: React.FC<BadgeProps> = ({
+  type,
+  status,
+  category,
+  variant,
+  frosted = false,
+  children,
+}) => {
   const { t } = useTranslation();
+  const frostCls = frosted ? ' badge-frosted' : '';
 
   if (variant || children) {
     const varClass =
-      variant === 'success' ? 'badge-found' : variant === 'error' ? 'badge-lost' : 'badge-status-searching';
-    return <span className={`badge ${varClass}`}>{children}</span>;
+      variant === 'success'
+        ? 'badge-found'
+        : variant === 'error'
+        ? 'badge-lost'
+        : variant === 'warning'
+        ? 'badge-status-matched'
+        : 'badge-status-submitted';
+    return <span className={`badge${frostCls} ${varClass}`}>{children}</span>;
   }
 
   if (type) {
     const isLost = type === 'lost';
     return (
-      <span className={`badge ${isLost ? 'badge-lost' : 'badge-found'}`}>
+      <span className={`badge${frostCls} ${isLost ? 'badge-lost' : 'badge-found'}`}>
         {isLost ? t('reports.lost') : t('reports.found')}
       </span>
     );
@@ -30,7 +45,7 @@ export const Badge: React.FC<BadgeProps> = ({ type, status, category, variant, c
   if (status) {
     const statusKey = status.toLowerCase();
     return (
-      <span className={`badge badge-status-${statusKey}`}>
+      <span className={`badge${frostCls} badge-status-${statusKey}`}>
         {t(`statuses.${statusKey}`, { defaultValue: status })}
       </span>
     );
@@ -42,12 +57,11 @@ export const Badge: React.FC<BadgeProps> = ({ type, status, category, variant, c
         style={{
           display: 'inline-flex',
           alignItems: 'center',
-          fontSize: '0.75rem',
-          padding: '0.2rem 0.5rem',
-          backgroundColor: 'var(--bg-subtle)',
-          color: 'var(--text-muted)',
-          borderRadius: 'var(--radius-sm)',
-          border: '1px solid var(--border-color)',
+          fontSize: '0.72rem',
+          fontWeight: 700,
+          textTransform: 'uppercase',
+          letterSpacing: '0.05em',
+          color: 'var(--primary)',
         }}
       >
         {t(`categories.${category}`, { defaultValue: category })}

@@ -10,6 +10,7 @@ import {
   Settings,
   ShieldCheck,
 } from 'lucide-react';
+import { PageTransition } from '../../components/Motion';
 
 export const AdminLayout: React.FC = () => {
   const { t } = useTranslation();
@@ -24,7 +25,8 @@ export const AdminLayout: React.FC = () => {
   ];
 
   return (
-    <div className="fade-in">
+    <PageTransition>
+      <div className="container" style={{ paddingTop: '2rem' }}>
       <div
         style={{
           display: 'flex',
@@ -79,6 +81,7 @@ export const AdminLayout: React.FC = () => {
           <Outlet />
         </section>
       </div>
-    </div>
+      </div>
+    </PageTransition>
   );
 };

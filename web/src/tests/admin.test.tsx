@@ -117,14 +117,15 @@ describe('Admin Route Guard, Navbar Link, Reason Modals & Guard Errors', () => {
 
     expect(await screen.findByText('Admin Secret Area')).toBeInTheDocument();
     expect(screen.queryByTestId('forbidden-page')).not.toBeInTheDocument();
-    expect(document.querySelector('a[href="/admin"]')).not.toBeNull();
 
-    // Also verify visible inside responsive mobile menu drawer
-    fireEvent.click(screen.getByLabelText('Toggle navigation menu'));
-    expect(screen.getByRole('link', { name: /^Admin$/i })).toBeInTheDocument();
+    // Admin link lives inside the avatar dropdown — open it first, then verify the link is present
+    const userMenuBtn = screen.getByTestId('user-menu-btn');
+    fireEvent.click(userMenuBtn);
+    expect(await screen.findByRole('link', { name: /^Admin$/i })).toBeInTheDocument();
   });
 
   it('requires a reason before submitting report status change or moderation hide modal', async () => {
+    // Note: 15 000 ms timeout — drawer detail query adds an extra async round-trip in JSDOM
     localStorage.setItem('ifind_token', 'admin-jwt');
     localStorage.setItem(
       'ifind_user',
@@ -205,7 +206,7 @@ describe('Admin Route Guard, Navbar Link, Reason Modals & Guard Errors', () => {
     await waitFor(() => {
       expect(patchSpy).toHaveBeenCalledTimes(1);
     });
-  });
+  }, 15000);
 
   it('displays translated guard error messages when backend blocks self-deactivation or last-admin demotion', async () => {
     const adminId = '22222222-2222-2222-2222-222222222222';

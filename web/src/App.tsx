@@ -1,7 +1,8 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { AuthProvider } from './context/AuthContext';
+import { MotionConfig } from 'framer-motion';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -9,6 +10,7 @@ import { Layout } from './components/Layout';
 import { ProtectedRoute } from './components/ProtectedRoute';
 
 // Pages
+import { Landing } from './pages/Landing';
 import { Login } from './pages/auth/Login';
 import { Register } from './pages/auth/Register';
 import { ForgotPassword } from './pages/auth/ForgotPassword';
@@ -44,19 +46,25 @@ const queryClient = new QueryClient({
   },
 });
 
+const HomeIndexRoute: React.FC = () => {
+  const { isAuthenticated } = useAuth();
+  return isAuthenticated ? <Navigate to="/reports" replace /> : <Landing />;
+};
+
 export const App: React.FC = () => {
   return (
-    <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <AuthProvider>
-            <ToastProvider>
-              <BrowserRouter>
-                <Routes>
-                  {/* App shell layout */}
-                  <Route element={<Layout />}>
-                    <Route index element={<Navigate to="/reports" replace />} />
-                    <Route path="/reports" element={<BrowseReports />} />
+    <MotionConfig reducedMotion="user">
+      <ErrorBoundary>
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <AuthProvider>
+              <ToastProvider>
+                <BrowserRouter>
+                  <Routes>
+                    {/* App shell layout */}
+                    <Route element={<Layout />}>
+                      <Route index element={<HomeIndexRoute />} />
+                      <Route path="/reports" element={<BrowseReports />} />
                     <Route path="/reports/:id" element={<ReportDetail />} />
 
                     {/* Protected Routes */}
@@ -167,6 +175,7 @@ export const App: React.FC = () => {
         </ThemeProvider>
       </QueryClientProvider>
     </ErrorBoundary>
+    </MotionConfig>
   );
 };
 export default App;

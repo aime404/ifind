@@ -1,23 +1,24 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import {
   Compass,
   FileText,
-  PlusCircle,
   Sun,
   Moon,
   Laptop,
   LogOut,
   User as UserIcon,
   Globe,
-  Menu,
-  X,
   GitCompare,
   MessageSquare,
+  PlusCircle,
   ShieldCheck,
+  ChevronDown,
+  Search,
 } from 'lucide-react';
 import { NotificationBell } from './NotificationBell';
 
@@ -28,14 +29,12 @@ export const Navbar: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
   const [isLangDropdownOpen, setIsLangDropdownOpen] = useState(false);
 
   const userDropdownRef = useRef<HTMLDivElement>(null);
   const langDropdownRef = useRef<HTMLDivElement>(null);
 
-  // Close dropdowns on outside click
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (userDropdownRef.current && !userDropdownRef.current.contains(event.target as Node)) {
@@ -48,11 +47,6 @@ export const Navbar: React.FC = () => {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
-
-  // Close mobile menu on route change
-  useEffect(() => {
-    setIsMenuOpen(false);
-  }, [location.pathname]);
 
   const handleLanguageChange = (lang: string) => {
     i18n.changeLanguage(lang);
@@ -75,243 +69,212 @@ export const Navbar: React.FC = () => {
 
   const isActive = (path: string) => {
     if (path === '/reports') {
-      return location.pathname === '/reports' || location.pathname === '/';
+      return location.pathname === '/reports' || (location.pathname === '/' && isAuthenticated);
     }
     return location.pathname.startsWith(path);
   };
 
+  const navLinks = [
+    { to: '/reports', icon: Compass, label: t('nav.browse', 'Browse Reports'), show: true },
+    { to: '/my-reports', icon: FileText, label: t('nav.myReports', 'My Reports'), show: isAuthenticated },
+    { to: '/matches', icon: GitCompare, label: t('nav.matches', 'Matches'), show: isAuthenticated },
+    { to: '/chat', icon: MessageSquare, label: t('nav.chat', 'Chat'), show: isAuthenticated },
+  ].filter((l) => l.show);
+
   return (
     <header
+      className="glass-surface"
       style={{
         position: 'sticky',
         top: 0,
-        zIndex: 100,
-        backgroundColor: 'var(--bg-card)',
+        zIndex: 120,
+        borderLeft: 'none',
+        borderRight: 'none',
+        borderTop: 'none',
         borderBottom: '1px solid var(--border-color)',
-        transition: 'background-color var(--transition-normal), border-color var(--transition-normal)',
       }}
     >
-      <div
-        className="container"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          height: '4.25rem',
-          gap: '1rem',
-        }}
-      >
-        {/* Brand Logo */}
-        <Link
-          to="/reports"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.65rem',
-            textDecoration: 'none',
-            color: 'var(--text-main)',
-            fontWeight: 800,
-            fontSize: '1.35rem',
-            letterSpacing: '-0.02em',
-          }}
-        >
-          <div
+      <div className="container navbar-inner">
+        {/* Left: Brand + Desktop Navigation */}
+        <div className="navbar-brand-row">
+          <Link
+            to={isAuthenticated ? '/reports' : '/'}
             style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: 'var(--radius-md)',
-              backgroundColor: 'var(--primary)',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              color: '#ffffff',
-              boxShadow: 'var(--shadow-sm)',
+              gap: '0.5rem',
+              textDecoration: 'none',
+              color: 'var(--text-main)',
+              fontWeight: 800,
+              fontSize: '1.25rem',
+              fontFamily: 'var(--font-heading)',
+              letterSpacing: '-0.03em',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
             }}
           >
-            <Compass size={22} />
-          </div>
-          <span>
-            i<span style={{ color: 'var(--primary)' }}>Find</span>
-          </span>
-        </Link>
-
-        {/* Desktop Nav Links */}
-        <nav
-          style={{
-            display: 'none',
-            alignItems: 'center',
-            gap: '0.5rem',
-          }}
-          className="desktop-nav"
-        >
-          <Link
-            to="/reports"
-            className="btn btn-secondary"
-            style={{
-              backgroundColor: isActive('/reports') ? 'var(--primary-light)' : 'transparent',
-              borderColor: isActive('/reports') ? 'var(--primary-border)' : 'transparent',
-              color: isActive('/reports') ? 'var(--primary-text)' : 'var(--text-main)',
-              fontSize: '0.875rem',
-            }}
-          >
-            <Compass size={16} />
-            {t('nav.browse', 'Browse')}
+            <div
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: 'var(--radius-full)',
+                background: 'var(--primary-gradient)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#ffffff',
+                boxShadow: '0 4px 10px rgba(37, 99, 235, 0.25)',
+              }}
+            >
+              <Search size={16} strokeWidth={2.5} />
+            </div>
+            <span style={{ color: 'var(--primary)' }}>iFind</span>
           </Link>
 
+          {/* Single-line Desktop Nav with animated active underline */}
+          <LayoutGroup id="navbar-links">
+            <nav
+              className="desktop-nav"
+              style={{
+                alignItems: 'center',
+                gap: '0.15rem',
+                height: '4.25rem',
+              }}
+            >
+              {navLinks.map((link) => {
+                const Icon = link.icon;
+                const active = isActive(link.to);
+                return (
+                  <Link
+                    key={link.to}
+                    to={link.to}
+                    className="navbar-link"
+                    style={{
+                      fontWeight: active ? 700 : 500,
+                      color: active ? 'var(--primary)' : 'var(--text-muted)',
+                    }}
+                  >
+                    <Icon size={16} className="navbar-link-icon" />
+                    <span>{link.label}</span>
+                    {active && (
+                      <motion.span
+                        layoutId="navbar-active-underline"
+                        transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                        style={{
+                          position: 'absolute',
+                          left: '0.45rem',
+                          right: '0.45rem',
+                          bottom: 0,
+                          height: '2.5px',
+                          borderRadius: '9999px',
+                          backgroundColor: 'var(--primary)',
+                        }}
+                      />
+                    )}
+                  </Link>
+                );
+              })}
+            </nav>
+          </LayoutGroup>
+        </div>
+
+        {/* Right: Primary CTA, Language, Theme, Bell, Avatar */}
+        <div className="navbar-right">
           {isAuthenticated && (
-            <>
-              <Link
-                to="/my-reports"
-                className="btn btn-secondary"
-                style={{
-                  backgroundColor: isActive('/my-reports') ? 'var(--primary-light)' : 'transparent',
-                  borderColor: isActive('/my-reports') ? 'var(--primary-border)' : 'transparent',
-                  color: isActive('/my-reports') ? 'var(--primary-text)' : 'var(--text-main)',
-                  fontSize: '0.875rem',
-                }}
-              >
-                <FileText size={16} />
-                {t('nav.myReports', 'My Reports')}
-              </Link>
-
-              <Link
-                to="/matches"
-                className="btn btn-secondary"
-                style={{
-                  backgroundColor: isActive('/matches') ? 'var(--primary-light)' : 'transparent',
-                  borderColor: isActive('/matches') ? 'var(--primary-border)' : 'transparent',
-                  color: isActive('/matches') ? 'var(--primary-text)' : 'var(--text-main)',
-                  fontSize: '0.875rem',
-                }}
-              >
-                <GitCompare size={16} />
-                {t('nav.matches', 'Matches')}
-              </Link>
-
-              <Link
-                to="/chat"
-                className="btn btn-secondary"
-                style={{
-                  backgroundColor: isActive('/chat') ? 'var(--primary-light)' : 'transparent',
-                  borderColor: isActive('/chat') ? 'var(--primary-border)' : 'transparent',
-                  color: isActive('/chat') ? 'var(--primary-text)' : 'var(--text-main)',
-                  fontSize: '0.875rem',
-                }}
-              >
-                <MessageSquare size={16} />
-                {t('nav.chat', 'Chat')}
-              </Link>
-
-              {user?.role === 'admin' && (
-                <Link
-                  to="/admin"
-                  className="btn btn-secondary"
-                  style={{
-                    backgroundColor: isActive('/admin') ? 'var(--primary-light)' : 'transparent',
-                    borderColor: isActive('/admin') ? 'var(--primary-border)' : 'transparent',
-                    color: isActive('/admin') ? 'var(--primary-text)' : 'var(--text-main)',
-                    fontSize: '0.875rem',
-                  }}
-                >
-                  <ShieldCheck size={16} />
-                  {t('nav.admin', 'Admin')}
-                </Link>
-              )}
-            </>
+            <Link
+              to="/reports/create"
+              className="btn btn-primary btn-pill desktop-only-btn navbar-cta-btn"
+              style={{ padding: '0.52rem 1.05rem', fontSize: '0.84rem' }}
+              title={t('nav.createReport', 'Report an Item')}
+              aria-label={t('nav.createReport', 'Report an Item')}
+            >
+              <PlusCircle size={16} />
+              <span className="navbar-cta-label">{t('nav.createReport', 'Report an Item')}</span>
+            </Link>
           )}
-        </nav>
-
-        {/* Actions / Right side */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          {/* Report an Item button */}
-          <Link
-            to="/reports/create"
-            className="btn btn-primary"
-            style={{
-              display: 'none',
-              padding: '0.55rem 1rem',
-              fontSize: '0.85rem',
-            }}
-            id="desktop-create-btn"
-          >
-            <PlusCircle size={16} />
-            {t('nav.createReport', 'Report Item')}
-          </Link>
 
           {/* Language Switcher */}
           <div style={{ position: 'relative' }} ref={langDropdownRef}>
             <button
               onClick={() => setIsLangDropdownOpen(!isLangDropdownOpen)}
-              className="btn btn-secondary"
+              className="btn btn-secondary btn-pill"
               style={{
-                padding: '0.5rem 0.65rem',
-                fontSize: '0.825rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.35rem',
+                padding: '0.4rem 0.55rem',
+                fontSize: '0.78rem',
+                backgroundColor: 'transparent',
+                borderColor: 'transparent',
               }}
               title="Change language"
               aria-label="Change language"
             >
-              <Globe size={16} />
+              <Globe size={15} className="navbar-lang-globe" />
               <span style={{ fontWeight: 700, textTransform: 'uppercase' }}>
                 {i18n.language.substring(0, 2)}
               </span>
             </button>
 
-            {isLangDropdownOpen && (
-              <div
-                className="card fade-in"
-                style={{
-                  position: 'absolute',
-                  top: 'calc(100% + 0.5rem)',
-                  right: 0,
-                  padding: '0.35rem',
-                  minWidth: '130px',
-                  zIndex: 200,
-                  boxShadow: 'var(--shadow-lg)',
-                }}
-              >
-                {[
-                  { code: 'en', label: 'English' },
-                  { code: 'fr', label: 'Français' },
-                  { code: 'rw', label: 'Kinyarwanda' },
-                ].map((item) => (
-                  <button
-                    key={item.code}
-                    onClick={() => handleLanguageChange(item.code)}
-                    style={{
-                      display: 'block',
-                      width: '100%',
-                      textAlign: 'left',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: 'var(--radius-sm)',
-                      fontSize: '0.85rem',
-                      fontWeight: i18n.language.startsWith(item.code) ? 700 : 500,
-                      backgroundColor: i18n.language.startsWith(item.code)
-                        ? 'var(--primary-light)'
-                        : 'transparent',
-                      color: i18n.language.startsWith(item.code)
-                        ? 'var(--primary-text)'
-                        : 'var(--text-main)',
-                    }}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <AnimatePresence>
+              {isLangDropdownOpen && (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.95, y: -6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.95, y: -6 }}
+                  transition={{ duration: 0.15 }}
+                  className="card"
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 0.5rem)',
+                    right: 0,
+                    padding: '0.35rem',
+                    minWidth: '140px',
+                    zIndex: 250,
+                    backgroundColor: 'var(--bg-elevated)',
+                    boxShadow: 'var(--shadow-lg)',
+                    borderRadius: 'var(--radius-md)',
+                  }}
+                >
+                  {[
+                    { code: 'en', label: 'English' },
+                    { code: 'fr', label: 'Français' },
+                    { code: 'rw', label: 'Kinyarwanda' },
+                  ].map((item) => (
+                    <button
+                      key={item.code}
+                      onClick={() => handleLanguageChange(item.code)}
+                      style={{
+                        display: 'block',
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '0.5rem 0.75rem',
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: '0.85rem',
+                        fontWeight: i18n.language.startsWith(item.code) ? 700 : 500,
+                        backgroundColor: i18n.language.startsWith(item.code)
+                          ? 'var(--primary-light)'
+                          : 'transparent',
+                        color: i18n.language.startsWith(item.code)
+                          ? 'var(--primary-text)'
+                          : 'var(--text-main)',
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           {/* Theme Toggle */}
           <button
             onClick={handleThemeCycle}
-            className="btn btn-secondary"
+            className="btn btn-secondary btn-pill"
             style={{
-              padding: '0.5rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
+              padding: '0.45rem',
+              width: '36px',
+              height: '36px',
+              backgroundColor: 'transparent',
+              borderColor: 'transparent',
             }}
             title={
               theme === 'light'
@@ -327,263 +290,184 @@ export const Navbar: React.FC = () => {
             {theme === 'system' && <Laptop size={17} />}
           </button>
 
-          {/* Authenticated user menu vs Login/Register */}
           {isAuthenticated && user ? (
             <>
-              {/* Notification Bell */}
               <NotificationBell />
 
-              {/* User Dropdown */}
+              {/* Avatar / Initials Dropdown (includes Admin for admins, Profile, Logout) */}
               <div style={{ position: 'relative' }} ref={userDropdownRef}>
                 <button
                   onClick={() => setIsUserDropdownOpen(!isUserDropdownOpen)}
                   style={{
-                    width: '36px',
-                    height: '36px',
-                    borderRadius: '50%',
-                    backgroundColor: 'var(--primary-light)',
-                    color: 'var(--primary-text)',
-                    border: '2px solid var(--primary-border)',
-                    fontWeight: 700,
-                    fontSize: '0.85rem',
-                    display: 'flex',
+                    display: 'inline-flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
+                    gap: '0.3rem',
+                    padding: '0.15rem 0.45rem 0.15rem 0.15rem',
+                    borderRadius: 'var(--radius-full)',
+                    backgroundColor: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-color)',
                     cursor: 'pointer',
-                    overflow: 'hidden',
-                    padding: 0,
                   }}
                   aria-label="User menu"
                   data-testid="user-menu-btn"
                 >
-                  {user.avatar_url ? (
-                    <img
-                      src={user.avatar_url}
-                      alt={user.full_name}
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'cover',
-                      }}
-                    />
-                  ) : (
-                    getInitials(user.full_name)
-                  )}
-                </button>
-
-                {isUserDropdownOpen && (
                   <div
-                    className="card fade-in"
                     style={{
-                      position: 'absolute',
-                      top: 'calc(100% + 0.5rem)',
-                      right: 0,
-                      padding: '0.75rem',
-                      minWidth: '220px',
-                      zIndex: 200,
-                      boxShadow: 'var(--shadow-lg)',
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: '50%',
+                      backgroundColor: 'var(--primary-light)',
+                      color: 'var(--primary-text)',
+                      fontWeight: 700,
+                      fontSize: '0.8rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      overflow: 'hidden',
                     }}
                   >
-                    <div
-                      style={{
-                        paddingBottom: '0.75rem',
-                        marginBottom: '0.5rem',
-                        borderBottom: '1px solid var(--border-color)',
-                      }}
-                    >
-                      <div
-                        style={{
-                          fontWeight: 700,
-                          fontSize: '0.9rem',
-                          color: 'var(--text-main)',
-                        }}
-                      >
-                        {user.full_name}
-                      </div>
-                      <div
-                        style={{
-                          fontSize: '0.775rem',
-                          color: 'var(--text-muted)',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {user.email}
-                      </div>
-                    </div>
-
-                    <Link
-                      to="/profile"
-                      onClick={() => setIsUserDropdownOpen(false)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        padding: '0.5rem',
-                        borderRadius: 'var(--radius-sm)',
-                        fontSize: '0.85rem',
-                        color: 'var(--text-main)',
-                        textDecoration: 'none',
-                      }}
-                    >
-                      <UserIcon size={16} />
-                      {t('nav.profile', 'Profile & Settings')}
-                    </Link>
-
-                    <button
-                      onClick={() => {
-                        setIsUserDropdownOpen(false);
-                        logout();
-                        navigate('/login');
-                      }}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        width: '100%',
-                        textAlign: 'left',
-                        padding: '0.5rem',
-                        borderRadius: 'var(--radius-sm)',
-                        fontSize: '0.85rem',
-                        color: 'var(--color-error, #dc2626)',
-                        background: 'none',
-                        border: 'none',
-                        cursor: 'pointer',
-                        marginTop: '0.25rem',
-                      }}
-                    >
-                      <LogOut size={16} />
-                      {t('nav.logout', 'Sign Out')}
-                    </button>
+                    {user.avatar_url ? (
+                      <img
+                        src={user.avatar_url}
+                        alt={user.full_name}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                    ) : (
+                      getInitials(user.full_name)
+                    )}
                   </div>
-                )}
+                  <ChevronDown size={14} style={{ color: 'var(--text-muted)' }} />
+                </button>
+
+                <AnimatePresence>
+                  {isUserDropdownOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.95, y: -6 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.95, y: -6 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      className="card"
+                      style={{
+                        position: 'absolute',
+                        top: 'calc(100% + 0.55rem)',
+                        right: 0,
+                        padding: '0.75rem',
+                        minWidth: '230px',
+                        zIndex: 250,
+                        backgroundColor: 'var(--bg-elevated)',
+                        boxShadow: 'var(--shadow-xl)',
+                        borderRadius: 'var(--radius-lg)',
+                      }}
+                    >
+                      <div
+                        style={{
+                          paddingBottom: '0.7rem',
+                          marginBottom: '0.5rem',
+                          borderBottom: '1px solid var(--border-color)',
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}>
+                          {user.full_name}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '0.775rem',
+                            color: 'var(--text-muted)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {user.email}
+                        </div>
+                      </div>
+
+                      {user.role === 'admin' && (
+                        <Link
+                          to="/admin"
+                          onClick={() => setIsUserDropdownOpen(false)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.55rem',
+                            padding: '0.55rem 0.65rem',
+                            borderRadius: 'var(--radius-sm)',
+                            fontSize: '0.85rem',
+                            fontWeight: 600,
+                            color: 'var(--primary)',
+                            textDecoration: 'none',
+                            backgroundColor: isActive('/admin') ? 'var(--primary-light)' : 'transparent',
+                            marginBottom: '0.2rem',
+                          }}
+                        >
+                          <ShieldCheck size={16} />
+                          <span>{t('nav.admin', 'Admin')}</span>
+                        </Link>
+                      )}
+
+                      <Link
+                        to="/profile"
+                        onClick={() => setIsUserDropdownOpen(false)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.55rem',
+                          padding: '0.55rem 0.65rem',
+                          borderRadius: 'var(--radius-sm)',
+                          fontSize: '0.85rem',
+                          color: 'var(--text-main)',
+                          textDecoration: 'none',
+                        }}
+                      >
+                        <UserIcon size={16} />
+                        <span>{t('nav.profile', 'Profile & Settings')}</span>
+                      </Link>
+
+                      <button
+                        onClick={() => {
+                          setIsUserDropdownOpen(false);
+                          logout();
+                          navigate('/login');
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.55rem',
+                          width: '100%',
+                          textAlign: 'left',
+                          padding: '0.55rem 0.65rem',
+                          borderRadius: 'var(--radius-sm)',
+                          fontSize: '0.85rem',
+                          color: 'var(--color-error)',
+                          marginTop: '0.2rem',
+                        }}
+                      >
+                        <LogOut size={16} />
+                        <span>{t('nav.logout', 'Sign Out')}</span>
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
               <Link
                 to="/login"
-                className="btn btn-secondary"
-                style={{ padding: '0.55rem 0.9rem', fontSize: '0.85rem' }}
+                className="btn btn-secondary btn-pill navbar-auth-btn"
               >
                 {t('nav.login', 'Sign in')}
               </Link>
               <Link
                 to="/register"
-                className="btn btn-primary"
-                style={{ padding: '0.55rem 0.9rem', fontSize: '0.85rem' }}
+                className="btn btn-primary btn-pill navbar-auth-btn"
               >
                 {t('nav.register', 'Register')}
               </Link>
             </div>
           )}
-
-          {/* Mobile hamburger menu button */}
-          <button
-            onClick={() => setIsMenuOpen(!isMenuOpen)}
-            className="btn btn-secondary"
-            style={{
-              display: 'flex',
-              padding: '0.5rem',
-            }}
-            id="mobile-menu-btn"
-            aria-label="Toggle navigation menu"
-          >
-            {isMenuOpen ? <X size={20} /> : <Menu size={20} />}
-          </button>
         </div>
       </div>
-
-      {/* Mobile nav drawer */}
-      {isMenuOpen && (
-        <div
-          className="fade-in"
-          style={{
-            padding: '1rem 1.25rem 1.5rem',
-            backgroundColor: 'var(--bg-card)',
-            borderTop: '1px solid var(--border-color)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '0.75rem',
-          }}
-        >
-          <Link
-            to="/reports"
-            className="btn btn-secondary"
-            style={{ justifyContent: 'flex-start', fontSize: '0.9rem' }}
-          >
-            <Compass size={17} />
-            {t('nav.browse', 'Browse')}
-          </Link>
-
-          {isAuthenticated && (
-            <>
-              <Link
-                to="/my-reports"
-                className="btn btn-secondary"
-                style={{ justifyContent: 'flex-start', fontSize: '0.9rem' }}
-              >
-                <FileText size={17} />
-                {t('nav.myReports', 'My Reports')}
-              </Link>
-
-              <Link
-                to="/matches"
-                className="btn btn-secondary"
-                style={{ justifyContent: 'flex-start', fontSize: '0.9rem' }}
-              >
-                <GitCompare size={17} />
-                {t('nav.matches', 'Matches')}
-              </Link>
-
-              <Link
-                to="/chat"
-                className="btn btn-secondary"
-                style={{ justifyContent: 'flex-start', fontSize: '0.9rem' }}
-              >
-                <MessageSquare size={17} />
-                {t('nav.chat', 'Chat')}
-              </Link>
-
-              {user?.role === 'admin' && (
-                <Link
-                  to="/admin"
-                  className="btn btn-secondary"
-                  style={{ justifyContent: 'flex-start', fontSize: '0.9rem' }}
-                >
-                  <ShieldCheck size={17} />
-                  {t('nav.admin', 'Admin')}
-                </Link>
-              )}
-            </>
-          )}
-
-          <Link
-            to="/reports/create"
-            className="btn btn-primary"
-            style={{ justifyContent: 'center', marginTop: '0.25rem' }}
-          >
-            <PlusCircle size={17} />
-            {t('nav.createReport', 'Report Item')}
-          </Link>
-        </div>
-      )}
-
-      {/* Responsive media query styling */}
-      <style>{`
-        @media (min-width: 768px) {
-          .desktop-nav {
-            display: flex !important;
-          }
-          #desktop-create-btn {
-            display: inline-flex !important;
-          }
-          #mobile-menu-btn {
-            display: none !important;
-          }
-        }
-      `}</style>
     </header>
   );
 };

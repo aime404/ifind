@@ -27,6 +27,7 @@ import {
 import { apiClient, extractErrorMessage } from '../../api/client';
 import { LoadingSkeleton } from '../../components/LoadingSkeleton';
 import { EmptyState } from '../../components/EmptyState';
+import { CountUp } from '../../components/Motion';
 
 const CHART_COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#64748b', '#0d9488'];
 
@@ -134,7 +135,7 @@ export const AdminOverview: React.FC = () => {
             <Users size={18} style={{ color: 'var(--primary)' }} />
           </div>
           <div style={{ fontSize: '1.85rem', fontWeight: 800, color: 'var(--text-main)' }}>
-            {data.total_users}
+            <CountUp value={data.total_users} />
           </div>
         </div>
 
@@ -144,7 +145,7 @@ export const AdminOverview: React.FC = () => {
             <FileText size={18} style={{ color: 'var(--primary)' }} />
           </div>
           <div style={{ fontSize: '1.65rem', fontWeight: 800, color: 'var(--text-main)' }}>
-            {totalLost + totalFound}
+            <CountUp value={totalLost + totalFound} />
           </div>
           <div style={{ fontSize: '0.775rem', color: 'var(--text-muted)' }}>
             {t('reports.lost', 'Lost')}: <strong>{totalLost}</strong> · {t('reports.found', 'Found')}: <strong>{totalFound}</strong>
@@ -154,10 +155,10 @@ export const AdminOverview: React.FC = () => {
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--text-muted)', fontSize: '0.825rem', fontWeight: 600 }}>
             <span>{t('admin.activeMatches', 'Active Matches')}</span>
-            <GitCompare size={18} style={{ color: 'var(--color-warning)' }} />
+            <GitCompare size={18} style={{ color: 'var(--amber)' }} />
           </div>
           <div style={{ fontSize: '1.85rem', fontWeight: 800, color: 'var(--text-main)' }}>
-            {data.active_matches}
+            <CountUp value={data.active_matches} />
           </div>
         </div>
 
@@ -177,7 +178,7 @@ export const AdminOverview: React.FC = () => {
             <CalendarPlus size={18} style={{ color: 'var(--primary)' }} />
           </div>
           <div style={{ fontSize: '1.85rem', fontWeight: 800, color: 'var(--text-main)' }}>
-            {data.new_reports_last_7_days}
+            <CountUp value={data.new_reports_last_7_days} />
           </div>
         </div>
       </div>

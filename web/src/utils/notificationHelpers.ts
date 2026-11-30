@@ -50,6 +50,10 @@ export function getNotificationDetails(notif: NotificationItem, t: TFunction) {
       message = t('notifications.matchCancelledDesc', {
         defaultValue: 'A related report was deleted and the match has been cancelled.',
       });
+    } else if (type === 'report_resolved') {
+      message = t('notifications.reportResolvedDesc', {
+        defaultValue: 'Your matched report was marked resolved and the item is reunited!',
+      });
     } else if (type === 'new_message') {
       message = payload.sender_name
         ? t('notifications.newMessageFrom', { sender: payload.sender_name, defaultValue: `New message from ${payload.sender_name}` })

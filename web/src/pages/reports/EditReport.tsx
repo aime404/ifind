@@ -199,7 +199,7 @@ export const EditReport: React.FC = () => {
   const activeImage = previewUrl || (!removeExistingPhoto ? currentImageUrl : null);
 
   return (
-    <div className="fade-in" style={{ maxWidth: '680px', margin: '0 auto' }}>
+    <div className="container fade-in" style={{ paddingTop: '2rem', maxWidth: '700px' }}>
       <div style={{ marginBottom: '1.25rem' }}>
         <button
           onClick={() => navigate(-1)}

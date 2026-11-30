@@ -20,13 +20,16 @@ import {
   Eye,
   EyeOff,
   Clock,
+  Camera,
 } from 'lucide-react';
+import { motion } from 'framer-motion';
 import { apiClient } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme, Theme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/Modal';
 import { LoadingSkeleton } from '../../components/LoadingSkeleton';
+import { CountUp, PageTransition } from '../../components/Motion';
 
 type Tab = 'profile' | 'security' | 'settings' | 'activity' | 'danger';
 
@@ -334,7 +337,8 @@ export const Profile: React.FC = () => {
   }
 
   return (
-    <div className="container" style={{ padding: '2rem 1rem', maxWidth: '850px', margin: '0 auto' }}>
+    <PageTransition>
+      <div className="container" style={{ padding: '2rem 1.25rem', maxWidth: '880px', margin: '0 auto' }}>
       {/* Title */}
       <div style={{ marginBottom: '1.5rem' }}>
         <h1 style={{ fontSize: '1.5rem', fontWeight: 800, margin: '0 0 0.35rem 0', color: 'var(--text-main)' }}>
@@ -346,16 +350,7 @@ export const Profile: React.FC = () => {
       </div>
 
       {/* Tabs navigation */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '0.5rem',
-          borderBottom: '1px solid var(--border-color)',
-          marginBottom: '1.5rem',
-          overflowX: 'auto',
-          paddingBottom: '0.25rem',
-        }}
-      >
+      <div className="profile-tabs-row">
         {[
           { key: 'profile', label: t('profile.tabProfile', 'Profile'), icon: UserIcon },
           { key: 'security', label: t('profile.tabSecurity', 'Security'), icon: Shield },
@@ -369,22 +364,22 @@ export const Profile: React.FC = () => {
             <button
               key={item.key}
               onClick={() => setActiveTab(item.key as Tab)}
-              className="btn btn-secondary"
+              className="btn btn-secondary btn-pill"
               style={{
                 backgroundColor: isActive ? 'var(--primary-light)' : 'transparent',
                 borderColor: isActive ? 'var(--primary-border)' : 'transparent',
                 color: isActive ? 'var(--primary-text)' : 'var(--text-main)',
                 fontWeight: isActive ? 700 : 500,
-                fontSize: '0.85rem',
-                padding: '0.55rem 0.9rem',
+                fontSize: '0.82rem',
+                padding: '0.45rem 0.8rem',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '0.4rem',
+                gap: '0.35rem',
                 whiteSpace: 'nowrap',
               }}
               data-testid={`tab-${item.key}`}
             >
-              <Icon size={16} />
+              <Icon size={15} />
               <span>{item.label}</span>
             </button>
           );
@@ -401,26 +396,30 @@ export const Profile: React.FC = () => {
             </h3>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', flexWrap: 'wrap' }}>
-              <div style={{ position: 'relative' }}>
+              <div
+                style={{ position: 'relative', cursor: 'pointer' }}
+                onClick={() => fileInputRef.current?.click()}
+                title={t('profile.uploadPhoto', 'Upload New Photo')}
+              >
                 {avatarPreview || user?.avatar_url || profile?.avatar_url ? (
                   <img
                     src={avatarPreview || user?.avatar_url || profile?.avatar_url!}
                     alt={fullName}
                     style={{
-                      width: '84px',
-                      height: '84px',
+                      width: '88px',
+                      height: '88px',
                       borderRadius: '50%',
                       objectFit: 'cover',
                       border: '3px solid var(--primary-border)',
-                      boxShadow: 'var(--shadow-sm)',
+                      boxShadow: 'var(--shadow-md)',
                     }}
                     data-testid="profile-avatar-img"
                   />
                 ) : (
                   <div
                     style={{
-                      width: '84px',
-                      height: '84px',
+                      width: '88px',
+                      height: '88px',
                       borderRadius: '50%',
                       backgroundColor: 'var(--primary-light)',
                       color: 'var(--primary)',
@@ -436,6 +435,25 @@ export const Profile: React.FC = () => {
                     {getInitials(fullName || user?.full_name || 'U')}
                   </div>
                 )}
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: 0,
+                    right: 0,
+                    width: '28px',
+                    height: '28px',
+                    borderRadius: '50%',
+                    backgroundColor: 'var(--primary)',
+                    color: '#ffffff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    border: '2px solid var(--bg-card)',
+                    boxShadow: 'var(--shadow-sm)',
+                  }}
+                >
+                  <Camera size={13} />
+                </div>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -772,8 +790,8 @@ export const Profile: React.FC = () => {
 
       {/* Tab 3: Preferences & Settings */}
       {activeTab === 'settings' && (
-        <div className="card" style={{ padding: '1.5rem' }}>
-          <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: '0 0 1.25rem 0', color: 'var(--text-main)' }}>
+        <div className="card" style={{ padding: '1.25rem' }}>
+          <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: '0 0 1rem 0', color: 'var(--text-main)' }}>
             {t('profile.preferencesTitle', 'Application Preferences')}
           </h3>
 
@@ -782,7 +800,7 @@ export const Profile: React.FC = () => {
               e.preventDefault();
               updateSettingsMutation.mutate();
             }}
-            style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}
+            style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}
           >
             {/* Preferred Language */}
             <div>
@@ -823,7 +841,7 @@ export const Profile: React.FC = () => {
             <div style={{ height: '1px', backgroundColor: 'var(--border-color)', margin: '0.25rem 0' }} />
 
             {/* Email Notifications Toggle */}
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
               <div>
                 <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                   <Bell size={16} />
@@ -833,17 +851,47 @@ export const Profile: React.FC = () => {
                   {t('profile.emailNotificationsDesc', 'Receive email alerts for potential matches and new chat messages.')}
                 </div>
               </div>
-              <input
-                type="checkbox"
-                checked={emailNotifs}
-                onChange={(e) => setEmailNotifs(e.target.checked)}
-                style={{ width: '18px', height: '18px', marginTop: '0.25rem', cursor: 'pointer' }}
-                data-testid="email-notifs-checkbox"
-              />
+              <label
+                style={{
+                  position: 'relative',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  width: '48px',
+                  height: '26px',
+                  borderRadius: '9999px',
+                  backgroundColor: emailNotifs ? 'var(--primary)' : 'var(--bg-hover)',
+                  padding: '3px',
+                  cursor: 'pointer',
+                  transition: 'background-color 180ms ease',
+                  flexShrink: 0,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-checked={emailNotifs}
+                  checked={emailNotifs}
+                  onChange={(e) => setEmailNotifs(e.target.checked)}
+                  style={{ position: 'absolute', opacity: 0, inset: 0, margin: 0, cursor: 'pointer' }}
+                  data-testid="email-notifs-checkbox"
+                />
+                <motion.span
+                  layout
+                  transition={{ type: 'spring', stiffness: 500, damping: 32 }}
+                  style={{
+                    width: '20px',
+                    height: '20px',
+                    borderRadius: '50%',
+                    backgroundColor: '#ffffff',
+                    boxShadow: 'var(--shadow-sm)',
+                    marginLeft: emailNotifs ? 'auto' : 0,
+                  }}
+                />
+              </label>
             </div>
 
             {/* Share Phone Toggle */}
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
               <div>
                 <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                   <Phone size={16} />
@@ -853,13 +901,43 @@ export const Profile: React.FC = () => {
                   {t('profile.sharePhoneDesc', 'Allow matched users to view your phone number in recovery chat to coordinate handoff directly.')}
                 </div>
               </div>
-              <input
-                type="checkbox"
-                checked={sharePhone}
-                onChange={(e) => setSharePhone(e.target.checked)}
-                style={{ width: '18px', height: '18px', marginTop: '0.25rem', cursor: 'pointer' }}
-                data-testid="share-phone-checkbox"
-              />
+              <label
+                style={{
+                  position: 'relative',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  width: '48px',
+                  height: '26px',
+                  borderRadius: '9999px',
+                  backgroundColor: sharePhone ? 'var(--primary)' : 'var(--bg-hover)',
+                  padding: '3px',
+                  cursor: 'pointer',
+                  transition: 'background-color 180ms ease',
+                  flexShrink: 0,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-checked={sharePhone}
+                  checked={sharePhone}
+                  onChange={(e) => setSharePhone(e.target.checked)}
+                  style={{ position: 'absolute', opacity: 0, inset: 0, margin: 0, cursor: 'pointer' }}
+                  data-testid="share-phone-checkbox"
+                />
+                <motion.span
+                  layout
+                  transition={{ type: 'spring', stiffness: 500, damping: 32 }}
+                  style={{
+                    width: '20px',
+                    height: '20px',
+                    borderRadius: '50%',
+                    backgroundColor: '#ffffff',
+                    boxShadow: 'var(--shadow-sm)',
+                    marginLeft: sharePhone ? 'auto' : 0,
+                  }}
+                />
+              </label>
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
@@ -914,7 +992,7 @@ export const Profile: React.FC = () => {
                     }}
                   >
                     <div style={{ fontSize: '1.75rem', fontWeight: 800, color: item.color }}>
-                      {item.val}
+                      <CountUp value={item.val} />
                     </div>
                     <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
                       {item.label}
@@ -947,7 +1025,15 @@ export const Profile: React.FC = () => {
                         <Clock size={16} style={{ color: 'var(--text-muted)' }} />
                         <div style={{ flex: 1 }}>
                           <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>
-                            {event.event || event.action || 'Activity'}
+                            {(() => {
+                              const raw = event.event || event.action || 'activity';
+                              const key = raw.replace(/\./g, '_');
+                              const fallback = raw
+                                .replace(/\./g, ' · ')
+                                .replace(/_/g, ' ')
+                                .replace(/\b\w/g, (c: string) => c.toUpperCase());
+                              return t(`profile.activityEvents.${key}`, { defaultValue: fallback });
+                            })()}
                           </span>
                           {event.detail && (
                             <span style={{ color: 'var(--text-muted)', marginLeft: '0.5rem' }}>
@@ -980,18 +1066,18 @@ export const Profile: React.FC = () => {
           className="card"
           style={{
             padding: '1.5rem',
-            border: '1px solid var(--danger)',
-            backgroundColor: '#fff5f5',
+            border: '1px solid var(--status-lost-border)',
+            backgroundColor: 'var(--status-lost-bg)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
-            <AlertTriangle size={24} style={{ color: 'var(--danger)' }} />
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: 'var(--danger)' }}>
+            <AlertTriangle size={24} style={{ color: 'var(--status-lost-text)' }} />
+            <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: 'var(--status-lost-text)' }}>
               {t('profile.deleteAccountTitle', 'Delete Account')}
             </h3>
           </div>
 
-          <p style={{ fontSize: '0.875rem', color: '#7f1d1d', lineHeight: 1.5, marginBottom: '1.5rem' }}>
+          <p style={{ fontSize: '0.875rem', color: 'var(--status-lost-text)', lineHeight: 1.5, marginBottom: '1.5rem' }}>
             {t(
               'profile.deleteAccountWarning',
               'Deactivating your account will anonymize your personal information, close active chats, withdraw pending matches, and hide your item reports. This action is irreversible.'
@@ -1001,8 +1087,7 @@ export const Profile: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsDeleteModalOpen(true)}
-            className="btn btn-primary"
-            style={{ backgroundColor: 'var(--danger)' }}
+            className="btn btn-danger btn-pill"
             data-testid="open-delete-modal-btn"
           >
             <Trash2 size={16} />
@@ -1056,8 +1141,7 @@ export const Profile: React.FC = () => {
             </button>
             <button
               type="button"
-              className="btn btn-primary"
-              style={{ backgroundColor: 'var(--danger)' }}
+              className="btn btn-danger btn-pill"
               disabled={deleteConfirmation !== 'DELETE' || deleteAccountMutation.isPending}
               onClick={() => deleteAccountMutation.mutate()}
               data-testid="confirm-account-delete-btn"
@@ -1067,6 +1151,7 @@ export const Profile: React.FC = () => {
           </div>
         </div>
       </Modal>
-    </div>
+      </div>
+    </PageTransition>
   );
 };

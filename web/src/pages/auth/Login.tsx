@@ -89,11 +89,12 @@ export const Login: React.FC = () => {
 
   return (
     <div
+      className="container"
       style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '1.5rem 0 3rem',
+        padding: '2.5rem 1.25rem 3.5rem',
       }}
     >
       <div

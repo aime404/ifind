@@ -1,9 +1,13 @@
 import React from 'react';
 import { Outlet } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Navbar } from './Navbar';
+import { BottomTabBar } from './BottomTabBar';
 import { ToastContainer } from './Toast';
 
 export const Layout: React.FC = () => {
+  const { t } = useTranslation();
+
   return (
     <div
       style={{
@@ -14,15 +18,8 @@ export const Layout: React.FC = () => {
       }}
     >
       <Navbar />
-      <main
-        style={{
-          flex: 1,
-          padding: '2rem 0 4rem',
-        }}
-      >
-        <div className="container">
-          <Outlet />
-        </div>
+      <main className="main-content-pad" style={{ flex: 1 }}>
+        <Outlet />
       </main>
       <footer
         style={{
@@ -30,14 +27,17 @@ export const Layout: React.FC = () => {
           backgroundColor: 'var(--bg-card)',
           padding: '1.75rem 0',
           color: 'var(--text-muted)',
-          fontSize: '0.85rem',
+          fontSize: '0.84rem',
           textAlign: 'center',
         }}
       >
         <div className="container">
-          <p>© {new Date().getFullYear()} iFind - Campus Lost & Found System. All rights reserved.</p>
+          <p>
+            © {new Date().getFullYear()} iFind — {t('common.footerTagline', 'Campus Lost & Found System')}.
+          </p>
         </div>
       </footer>
+      <BottomTabBar />
       <ToastContainer />
     </div>
   );

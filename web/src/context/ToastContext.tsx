@@ -6,12 +6,31 @@ export interface ToastItem {
   id: string;
   type: ToastType;
   message: string;
+  title?: string;
+  icon?: React.ReactNode;
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
+  durationMs?: number;
+}
+
+export interface NotificationToastOptions {
+  title?: string;
+  message: string;
+  icon?: React.ReactNode;
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
+  durationMs?: number;
 }
 
 interface ToastContextType {
   toasts: ToastItem[];
   showToast: (message: string, type?: ToastType) => void;
   show: (message: string, type?: ToastType) => void;
+  showNotificationToast: (options: NotificationToastOptions) => void;
   removeToast: (id: string) => void;
 }
 
@@ -24,16 +43,49 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const showToast = useCallback((message: string, type: ToastType = 'info') => {
-    const id = Math.random().toString(36).substring(2, 9);
-    setToasts((prev) => [...prev, { id, type, message }]);
-    setTimeout(() => {
-      removeToast(id);
-    }, 4500);
-  }, [removeToast]);
+  const showToast = useCallback(
+    (message: string, type: ToastType = 'info') => {
+      const id = Math.random().toString(36).substring(2, 9);
+      setToasts((prev) => [...prev, { id, type, message }]);
+      setTimeout(() => {
+        removeToast(id);
+      }, 4500);
+    },
+    [removeToast]
+  );
+
+  const showNotificationToast = useCallback(
+    ({ title, message, icon, action, durationMs = 6000 }: NotificationToastOptions) => {
+      const id = Math.random().toString(36).substring(2, 9);
+      setToasts((prev) => [
+        ...prev,
+        {
+          id,
+          type: 'info',
+          title,
+          message,
+          icon,
+          action,
+          durationMs,
+        },
+      ]);
+      setTimeout(() => {
+        removeToast(id);
+      }, durationMs);
+    },
+    [removeToast]
+  );
 
   return (
-    <ToastContext.Provider value={{ toasts, showToast, show: showToast, removeToast }}>
+    <ToastContext.Provider
+      value={{
+        toasts,
+        showToast,
+        show: showToast,
+        showNotificationToast,
+        removeToast,
+      }}
+    >
       {children}
     </ToastContext.Provider>
   );

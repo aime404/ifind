@@ -13,10 +13,12 @@ import {
   Lock,
   RefreshCw,
   Search,
+  ChevronDown,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { LoadingSkeleton } from '../../components/LoadingSkeleton';
+import { PageTransition } from '../../components/Motion';
 
 interface ChatMessage {
   id: string;
@@ -43,12 +45,14 @@ export const Chat: React.FC = () => {
   const [wsStatus, setWsStatus] = useState<'connecting' | 'connected' | 'disconnected'>('disconnected');
   const [rateLimitError, setRateLimitError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [hasNewUnreadBelow, setHasNewUnreadBelow] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<number | null>(null);
   const reconnectAttemptsRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatScrollContainerRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // 1. Fetch conversations list
   const { data: convData, isLoading: isLoadingConvs } = useQuery({
@@ -214,10 +218,20 @@ export const Chat: React.FC = () => {
                 return [...prev, msg];
               });
 
-              // Scroll to bottom
-              setTimeout(() => {
-                messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
-              }, 50);
+              // Check if user is scrolled near bottom before auto-scrolling
+              const scroller = chatScrollContainerRef.current;
+              const isNearBottom = scroller
+                ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120
+                : true;
+
+              if (isNearBottom || msg.is_mine) {
+                setHasNewUnreadBelow(false);
+                setTimeout(() => {
+                  messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
+                }, 50);
+              } else {
+                setHasNewUnreadBelow(true);
+              }
 
               // If message is incoming, send read receipt
               if (data.message.sender_id !== user?.id && ws.readyState === WebSocket.OPEN) {
@@ -293,6 +307,9 @@ export const Chat: React.FC = () => {
         })
       );
       setMessageText('');
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+      }
       setRateLimitError(null);
     } else {
       // WS not ready
@@ -316,18 +333,32 @@ export const Chat: React.FC = () => {
     }
   };
 
+  const getDayKey = (isoString: string) => {
+    const d = new Date(isoString);
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  };
+
+  const formatDayLabel = (isoString: string) => {
+    const d = new Date(isoString);
+    const today = new Date();
+    const yesterday = new Date(Date.now() - 86400000);
+    if (d.toDateString() === today.toDateString()) return t('common.today', 'Today');
+    if (d.toDateString() === yesterday.toDateString()) return t('common.yesterday', 'Yesterday');
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+
   return (
-    <div
-      className="container"
-      style={{
-        padding: '1.5rem 1rem',
-        maxWidth: '1200px',
-        margin: '0 auto',
-        height: 'calc(100vh - 5.5rem)',
-        display: 'flex',
-        flexDirection: 'column',
-      }}
-    >
+    <PageTransition>
+      <div
+        className="container chat-shell-height"
+        style={{
+          padding: '1.25rem 1.25rem',
+          maxWidth: '1200px',
+          margin: '0 auto',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
       <div
         className="card"
         style={{
@@ -604,8 +635,8 @@ export const Chat: React.FC = () => {
                           alignItems: 'center',
                           gap: '0.25rem',
                           fontSize: '0.75rem',
-                          backgroundColor: '#dbeafe',
-                          color: '#1e40af',
+                          backgroundColor: 'var(--primary-light)',
+                          color: 'var(--primary-text)',
                           padding: '0.15rem 0.45rem',
                           borderRadius: 'var(--radius-sm)',
                           fontWeight: 600,
@@ -653,9 +684,9 @@ export const Chat: React.FC = () => {
               <div
                 style={{
                   padding: '0.75rem 1.25rem',
-                  backgroundColor: '#fee2e2',
-                  borderBottom: '1px solid #fecaca',
-                  color: '#991b1b',
+                  backgroundColor: 'var(--status-lost-bg)',
+                  borderBottom: '1px solid var(--status-lost-border)',
+                  color: 'var(--status-lost-text)',
                   fontSize: '0.85rem',
                   display: 'flex',
                   alignItems: 'center',
@@ -667,14 +698,33 @@ export const Chat: React.FC = () => {
               </div>
             )}
 
+            {/* Reconnecting indicator banner when offline while open */}
+            {!activeConv.is_closed && wsStatus === 'disconnected' && token && (
+              <div
+                style={{
+                  padding: '0.45rem 1.25rem',
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderBottom: '1px solid var(--border-color)',
+                  color: 'var(--text-muted)',
+                  fontSize: '0.78rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                }}
+              >
+                <RefreshCw size={13} className="spin" />
+                <span>{t('chat.reconnectingBanner', 'Connection paused — reconnecting automatically...')}</span>
+              </div>
+            )}
+
             {/* Rate limit warning banner */}
             {rateLimitError && (
               <div
                 style={{
                   padding: '0.75rem 1.25rem',
-                  backgroundColor: '#fef3c7',
-                  borderBottom: '1px solid #fde68a',
-                  color: '#92400e',
+                  backgroundColor: 'var(--amber-bg)',
+                  borderBottom: '1px solid var(--amber-border)',
+                  color: 'var(--amber-text)',
                   fontSize: '0.85rem',
                   display: 'flex',
                   alignItems: 'center',
@@ -689,13 +739,20 @@ export const Chat: React.FC = () => {
             {/* Messages Scroll Area */}
             <div
               ref={chatScrollContainerRef}
+              onScroll={() => {
+                const scroller = chatScrollContainerRef.current;
+                if (scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60) {
+                  setHasNewUnreadBelow(false);
+                }
+              }}
               style={{
                 flex: 1,
                 overflowY: 'auto',
                 padding: '1.25rem',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.75rem',
+                gap: '0.65rem',
+                position: 'relative',
               }}
             >
               {/* Load older messages button */}
@@ -731,66 +788,107 @@ export const Chat: React.FC = () => {
                   </p>
                 </div>
               ) : (
-                messages.map((msg) => {
+                messages.map((msg, idx) => {
                   const isMine = msg.is_mine;
+                  const showDaySeparator =
+                    idx === 0 || getDayKey(msg.created_at) !== getDayKey(messages[idx - 1].created_at);
                   return (
-                    <div
-                      key={msg.id}
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: isMine ? 'flex-end' : 'flex-start',
-                      }}
-                    >
-                      <div
-                        style={{
-                          maxWidth: '75%',
-                          padding: '0.65rem 0.95rem',
-                          borderRadius: 'var(--radius-md)',
-                          borderBottomRightRadius: isMine ? 2 : 'var(--radius-md)',
-                          borderBottomLeftRadius: isMine ? 'var(--radius-md)' : 2,
-                          backgroundColor: isMine ? 'var(--primary)' : 'var(--bg-main)',
-                          color: isMine ? '#ffffff' : 'var(--text-main)',
-                          fontSize: '0.875rem',
-                          lineHeight: 1.45,
-                          whiteSpace: 'pre-wrap',
-                          wordBreak: 'break-word',
-                          border: isMine ? 'none' : '1px solid var(--border-color)',
-                          boxShadow: 'var(--shadow-sm)',
-                        }}
-                      >
-                        {/* Render strictly as plain text (no dangerouslySetInnerHTML) */}
-                        {msg.body}
-                      </div>
-
-                      {/* Timestamp & read receipts */}
+                    <React.Fragment key={msg.id}>
+                      {showDaySeparator && (
+                        <div style={{ display: 'flex', justifyContent: 'center', margin: '0.5rem 0' }}>
+                          <span
+                            style={{
+                              fontSize: '0.72rem',
+                              fontWeight: 600,
+                              color: 'var(--text-muted)',
+                              backgroundColor: 'var(--bg-subtle)',
+                              padding: '0.22rem 0.75rem',
+                              borderRadius: 'var(--radius-full)',
+                              border: '1px solid var(--border-subtle)',
+                            }}
+                          >
+                            {formatDayLabel(msg.created_at)}
+                          </span>
+                        </div>
+                      )}
                       <div
                         style={{
                           display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.3rem',
-                          fontSize: '0.7rem',
-                          color: 'var(--text-muted)',
-                          marginTop: '0.2rem',
-                          padding: '0 0.25rem',
+                          flexDirection: 'column',
+                          alignItems: isMine ? 'flex-end' : 'flex-start',
                         }}
                       >
-                        <span>{formatMessageTime(msg.created_at)}</span>
-                        {isMine && (
-                          <span>
-                            {msg.read_at ? (
-                              <span title="Read"><CheckCheck size={14} style={{ color: 'var(--primary)' }} /></span>
-                            ) : (
-                              <span title="Sent"><Check size={14} /></span>
-                            )}
-                          </span>
-                        )}
+                        <div
+                          style={{
+                            maxWidth: '75%',
+                            padding: '0.7rem 1rem',
+                            borderRadius: '18px',
+                            borderBottomRightRadius: isMine ? 4 : '18px',
+                            borderBottomLeftRadius: isMine ? '18px' : 4,
+                            background: isMine ? 'var(--primary-gradient)' : 'var(--bg-subtle)',
+                            color: isMine ? '#ffffff' : 'var(--text-main)',
+                            fontSize: '0.885rem',
+                            lineHeight: 1.48,
+                            whiteSpace: 'pre-wrap',
+                            wordBreak: 'break-word',
+                            border: isMine ? 'none' : '1px solid var(--border-color)',
+                            boxShadow: 'var(--shadow-sm)',
+                          }}
+                        >
+                          {/* Render strictly as plain text (no dangerouslySetInnerHTML) */}
+                          {msg.body}
+                        </div>
+
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.3rem',
+                            fontSize: '0.7rem',
+                            color: 'var(--text-muted)',
+                            marginTop: '0.22rem',
+                            padding: '0 0.25rem',
+                          }}
+                        >
+                          <span>{formatMessageTime(msg.created_at)}</span>
+                          {isMine && (
+                            <span>
+                              {msg.read_at ? (
+                                <span title="Read"><CheckCheck size={14} style={{ color: 'var(--primary)' }} /></span>
+                              ) : (
+                                <span title="Sent"><Check size={14} /></span>
+                              )}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    </React.Fragment>
                   );
                 })
               )}
               <div ref={messagesEndRef} />
+
+              {hasNewUnreadBelow && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHasNewUnreadBelow(false);
+                    messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
+                  }}
+                  className="btn btn-primary btn-pill"
+                  style={{
+                    position: 'sticky',
+                    bottom: '0.5rem',
+                    alignSelf: 'center',
+                    fontSize: '0.78rem',
+                    padding: '0.4rem 0.85rem',
+                    boxShadow: 'var(--shadow-lg)',
+                  }}
+                >
+                  <ChevronDown size={15} />
+                  <span>{t('chat.newMessagesPill', 'New messages')}</span>
+                </button>
+              )}
             </div>
 
             {/* Input Form */}
@@ -807,13 +905,19 @@ export const Chat: React.FC = () => {
             >
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-end' }}>
                 <textarea
+                  ref={textareaRef}
                   className="input"
-                  rows={2}
+                  rows={1}
                   disabled={activeConv.is_closed}
                   value={messageText}
                   onChange={(e) => {
                     if (e.target.value.length <= 1000) {
                       setMessageText(e.target.value);
+                    }
+                    const el = textareaRef.current;
+                    if (el) {
+                      el.style.height = 'auto';
+                      el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
                     }
                   }}
                   onKeyDown={handleKeyDown}
@@ -824,8 +928,11 @@ export const Chat: React.FC = () => {
                   }
                   style={{
                     resize: 'none',
-                    fontSize: '0.875rem',
-                    padding: '0.6rem 0.85rem',
+                    fontSize: '0.885rem',
+                    padding: '0.65rem 0.9rem',
+                    minHeight: '42px',
+                    maxHeight: '120px',
+                    borderRadius: '18px',
                   }}
                   data-testid="chat-input"
                 />
@@ -913,6 +1020,7 @@ export const Chat: React.FC = () => {
           }
         }
       `}</style>
-    </div>
+      </div>
+    </PageTransition>
   );
 };
