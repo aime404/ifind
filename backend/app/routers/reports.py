@@ -72,6 +72,7 @@ async def list_reports_endpoint(
     date_from: date | None = Query(default=None, description="Event date on or after"),
     date_to: date | None = Query(default=None, description="Event date on or before"),
     search: str | None = Query(default=None, description="Text search on name, description, location"),
+    sort: str = Query(default="newest", description="Sort order: newest or oldest"),
     page: int = Query(default=1, ge=1, description="Page number"),
     limit: int = Query(default=20, ge=1, le=100, description="Items per page"),
     current_user: User = Depends(get_current_user),
@@ -86,6 +87,7 @@ async def list_reports_endpoint(
         date_from=date_from,
         date_to=date_to,
         search=search,
+        sort=sort,
         page=page,
         limit=limit,
     )

@@ -137,12 +137,14 @@ async def list_reports(
     date_from: date | None = None,
     date_to: date | None = None,
     search: str | None = None,
+    sort: str = "newest",
     page: int = 1,
     limit: int = 20,
 ) -> tuple[list[Report], int, int]:
     """Search and filter public visible reports with pagination.
 
     Returns (reports, total_count, total_pages).
+    ``sort`` accepts ``newest`` (default) or ``oldest``.
     """
     page = max(1, page)
     limit = max(1, min(100, limit))
@@ -183,10 +185,13 @@ async def list_reports(
     total_count = (await db.execute(count_stmt)).scalar() or 0
     total_pages = math.ceil(total_count / limit) if total_count > 0 else 0
 
+    # Determine sort order
+    order_col = Report.created_at.asc() if sort == "oldest" else Report.created_at.desc()
+
     # Fetch items with eager-loaded user
     items_stmt = (
         base_query.options(selectinload(Report.user))
-        .order_by(Report.created_at.desc())
+        .order_by(order_col)
         .offset(offset)
         .limit(limit)
     )
