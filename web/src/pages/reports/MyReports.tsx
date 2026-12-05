@@ -8,6 +8,7 @@ import { Badge } from '../../components/Badge';
 import { Modal } from '../../components/Modal';
 import { CardGridSkeleton } from '../../components/LoadingSkeleton';
 import { EmptyState } from '../../components/EmptyState';
+import { SuccessAnimation } from '../../components/Motion';
 import {
   PlusCircle,
   Edit,
@@ -30,6 +31,7 @@ export const MyReports: React.FC = () => {
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isResolveModalOpen, setIsResolveModalOpen] = useState(false);
+  const [resolveSuccess, setResolveSuccess] = useState(false);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['my-reports'],
@@ -76,11 +78,11 @@ export const MyReports: React.FC = () => {
       return res.data;
     },
     onSuccess: () => {
+      setResolveSuccess(true);
       showToast(t('reports.resolvedSuccess'), 'success');
       queryClient.invalidateQueries({ queryKey: ['my-reports'] });
       queryClient.invalidateQueries({ queryKey: ['reports'] });
-      setIsResolveModalOpen(false);
-      setSelectedReportId(null);
+      queryClient.invalidateQueries({ queryKey: ['public-stats'] });
     },
     onError: (err) => {
       const msg = extractErrorMessage(err, 'errors.REPORT_CANNOT_BE_RESOLVED');
@@ -311,8 +313,10 @@ export const MyReports: React.FC = () => {
                         className="btn btn-outline"
                         style={{ fontSize: '0.8rem', padding: '0.4rem 0.65rem' }}
                         title={t('reports.markResolved')}
+                        data-testid="my-reports-resolve-btn"
                         onClick={() => {
                           setSelectedReportId(item.id);
+                          setResolveSuccess(false);
                           setIsResolveModalOpen(true);
                         }}
                       >
@@ -387,34 +391,79 @@ export const MyReports: React.FC = () => {
         onClose={() => {
           setIsResolveModalOpen(false);
           setSelectedReportId(null);
+          setResolveSuccess(false);
         }}
         title={t('reports.confirmResolveTitle')}
         footer={
-          <>
+          resolveSuccess ? (
             <button
-              className="btn btn-secondary"
+              className="btn btn-primary"
               onClick={() => {
                 setIsResolveModalOpen(false);
                 setSelectedReportId(null);
+                setResolveSuccess(false);
               }}
-              disabled={resolveMutation.isPending}
             >
-              {t('common.cancel')}
+              {t('common.close', 'Close')}
             </button>
-            <button
-              className="btn btn-primary"
-              onClick={() => selectedReportId && resolveMutation.mutate(selectedReportId)}
-              disabled={resolveMutation.isPending}
-            >
-              {resolveMutation.isPending ? t('reports.resolving') : t('reports.confirm')}
-            </button>
-          </>
+          ) : (
+            <>
+              <button
+                className="btn btn-secondary"
+                onClick={() => {
+                  setIsResolveModalOpen(false);
+                  setSelectedReportId(null);
+                  setResolveSuccess(false);
+                }}
+                disabled={resolveMutation.isPending}
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                className="btn btn-primary"
+                data-testid="confirm-resolve-btn"
+                onClick={() => selectedReportId && resolveMutation.mutate(selectedReportId)}
+                disabled={resolveMutation.isPending}
+              >
+                {resolveMutation.isPending ? t('reports.resolving') : t('reports.confirm')}
+              </button>
+            </>
+          )
         }
       >
-        <p>{t('reports.confirmResolveDesc')}</p>
-        <p style={{ marginTop: '0.5rem', fontSize: '0.8rem', color: 'var(--text-subtle)' }}>
-          {t('reports.cannotResolveNotice')}
-        </p>
+        {resolveSuccess ? (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              textAlign: 'center',
+              gap: '1rem',
+              padding: '1.25rem 0.5rem',
+            }}
+          >
+            <SuccessAnimation
+              show={true}
+              animate={true}
+              size={72}
+              onDone={() => {
+                setIsResolveModalOpen(false);
+                setSelectedReportId(null);
+                setResolveSuccess(false);
+              }}
+            />
+            <p style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--status-resolved-text)' }}>
+              {t('reports.resolvedSuccess')}
+            </p>
+          </div>
+        ) : (
+          <>
+            <p>{t('reports.confirmResolveDesc')}</p>
+            <p style={{ marginTop: '0.5rem', fontSize: '0.8rem', color: 'var(--text-subtle)' }}>
+              {t('reports.cannotResolveNotice')}
+            </p>
+          </>
+        )}
       </Modal>
     </div>
   );

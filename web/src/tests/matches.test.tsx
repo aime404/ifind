@@ -163,5 +163,10 @@ describe('MatchDetail - Role-Based Actions Visibility', () => {
     // Pending buttons must not be visible
     expect(screen.queryByTestId('confirm-match-btn')).not.toBeInTheDocument();
     expect(screen.queryByTestId('express-interest-btn')).not.toBeInTheDocument();
+
+    // Opening an already-confirmed match renders static check with NO confetti
+    const check = screen.getByTestId('success-check');
+    expect(check).toHaveAttribute('data-animated', 'false');
+    expect(screen.queryByTestId('success-confetti')).not.toBeInTheDocument();
   });
 });

@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { MotionConfig } from 'framer-motion';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -51,6 +51,22 @@ const HomeIndexRoute: React.FC = () => {
   return isAuthenticated ? <Navigate to="/reports" replace /> : <Landing />;
 };
 
+const AuthCacheSync: React.FC = () => {
+  const { user, isAuthenticated } = useAuth();
+  const qc = useQueryClient();
+  const prevUserIdRef = useRef<string | null>(user?.id ?? null);
+
+  useEffect(() => {
+    const currentId = isAuthenticated ? (user?.id ?? null) : null;
+    if (prevUserIdRef.current !== currentId) {
+      qc.clear();
+      prevUserIdRef.current = currentId;
+    }
+  }, [isAuthenticated, user?.id, qc]);
+
+  return null;
+};
+
 export const App: React.FC = () => {
   return (
     <MotionConfig reducedMotion="user">
@@ -58,6 +74,7 @@ export const App: React.FC = () => {
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>
             <AuthProvider>
+              <AuthCacheSync />
               <ToastProvider>
                 <BrowserRouter>
                   <Routes>

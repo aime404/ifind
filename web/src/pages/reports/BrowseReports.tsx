@@ -236,7 +236,9 @@ export const BrowseReports: React.FC = () => {
                   />
                   <span>
                     <CountUp value={reunitedCount} />{' '}
-                    {t('reports.reunitedThisMonthLabel', 'items reunited this month')}
+                    {reunitedCount === 1
+                      ? t('reports.reunitedThisMonthLabelSingular', 'item reunited this month')
+                      : t('reports.reunitedThisMonthLabel', 'items reunited this month')}
                   </span>
                 </span>
               )}

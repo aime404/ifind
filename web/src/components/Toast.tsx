@@ -7,20 +7,7 @@ export const ToastContainer: React.FC = () => {
   const { toasts, removeToast } = useToast();
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        bottom: '1.5rem',
-        right: '1.5rem',
-        zIndex: 9999,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '0.65rem',
-        maxWidth: '420px',
-        width: 'calc(100% - 3rem)',
-        pointerEvents: 'none',
-      }}
-    >
+    <div className="toast-container">
       <AnimatePresence>
         {toasts.map((toast) => {
           let icon = toast.icon || <Info size={18} color="var(--color-info)" />;

@@ -89,6 +89,7 @@ export const MatchDetail: React.FC = () => {
 
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const [justConfirmed, setJustConfirmed] = useState(false);
 
   const { data: match, isLoading, error } = useQuery({
     queryKey: ['match', id],
@@ -110,6 +111,7 @@ export const MatchDetail: React.FC = () => {
       });
     },
     onSuccess: () => {
+      setJustConfirmed(true);
       toast.show(t('matches.confirmSuccess', 'Match confirmed! You can now chat to coordinate recovery.'), 'success');
       queryClient.invalidateQueries({ queryKey: ['match', id] });
       queryClient.invalidateQueries({ queryKey: ['matches'] });
@@ -565,7 +567,7 @@ export const MatchDetail: React.FC = () => {
         >
           {isConfirmed ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-              <SuccessAnimation show={true} size={44} />
+              <SuccessAnimation show={true} animate={justConfirmed} size={44} />
               <div>
                 <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--status-resolved-text)' }}>
                   {t('matches.confirmedStatusTitle', 'Match Confirmed!')}

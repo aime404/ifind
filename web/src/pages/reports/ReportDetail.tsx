@@ -35,6 +35,7 @@ export const ReportDetail: React.FC = () => {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isResolveModalOpen, setIsResolveModalOpen] = useState(false);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const [justResolved, setJustResolved] = useState(false);
 
   const { data: report, isLoading, isError } = useQuery({
     queryKey: ['report', id],
@@ -84,6 +85,7 @@ export const ReportDetail: React.FC = () => {
       return res.data;
     },
     onSuccess: () => {
+      setJustResolved(true);
       showToast(t('reports.resolvedSuccess'), 'success');
       queryClient.invalidateQueries({ queryKey: ['report', id] });
       queryClient.invalidateQueries({ queryKey: ['reports'] });
@@ -160,13 +162,13 @@ export const ReportDetail: React.FC = () => {
               gap: '1rem',
             }}
           >
-            <SuccessAnimation show={true} size={48} />
+            <SuccessAnimation show={true} animate={justResolved} size={48} />
             <div>
               <div style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--status-resolved-text)' }}>
                 {t('reports.resolvedSuccess')}
               </div>
               <div style={{ fontSize: '0.85rem', color: 'var(--text-main)' }}>
-                {t('reports.resolveNotice')}
+                {t('reports.resolvedBannerDesc', 'This case is closed and both matched reports are marked resolved.')}
               </div>
             </div>
           </motion.div>

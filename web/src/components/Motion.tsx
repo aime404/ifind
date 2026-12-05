@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 
 export const PageTransition: React.FC<{ children: React.ReactNode; className?: string }> = ({
@@ -98,24 +98,16 @@ export const CountUp: React.FC<{ value: number; durationMs?: number; suffix?: st
 };
 
 /**
- * SuccessAnimation — a pure CSS/SVG self-drawing green check with a lightweight
- * confetti burst.  Respects prefers-reduced-motion: in that case the check is
- * shown immediately without animation and confetti is omitted.
- *
- * Usage:
- *   <SuccessAnimation show={submitted} onDone={() => navigate('/reports')} />
+ * SuccessAnimation — pure CSS/SVG green check with optional one-shot draw + light
+ * confetti burst. Respects prefers-reduced-motion: in that case (or when
+ * `animate={false}` for already-confirmed/already-resolved views), only a static
+ * green check is rendered with no confetti or draw animation.
  */
 const CONFETTI_COLORS = ['#22c55e', '#3b82f6', '#f59e0b', '#a855f7', '#ef4444'];
-const CONFETTI_COUNT = 18;
-
-function randomBetween(a: number, b: number) {
-  return a + Math.random() * (b - a);
-}
+const CONFETTI_COUNT = 16;
 
 interface Particle {
   id: number;
-  x: number;
-  y: number;
   size: number;
   color: string;
   tx: number;
@@ -124,77 +116,105 @@ interface Particle {
   delay: number;
 }
 
+const CONFETTI_PARTICLES: Particle[] = Array.from({ length: CONFETTI_COUNT }, (_, i) => {
+  const angle = (i / CONFETTI_COUNT) * Math.PI * 2;
+  const dist = 46 + (i % 3) * 20;
+  return {
+    id: i,
+    size: 5 + (i % 4),
+    color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+    tx: Math.round(Math.cos(angle) * dist),
+    ty: Math.round(Math.sin(angle) * dist - 18),
+    rotate: ((i % 2 === 0 ? 1 : -1) * (120 + i * 25)),
+    delay: (i % 4) * 0.04,
+  };
+});
+
 export const SuccessAnimation: React.FC<{
   show: boolean;
+  animate?: boolean;
   onDone?: () => void;
   size?: number;
-}> = ({ show, onDone, size = 72 }) => {
+}> = ({ show, animate = true, onDone, size = 72 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const [particles, setParticles] = useState<Particle[]>([]);
-  const [visible, setVisible] = useState(false);
+  const shouldAnimate = show && animate && !prefersReducedMotion;
+  const [burstActive, setBurstActive] = useState(shouldAnimate);
+  const [animFinished, setAnimFinished] = useState(!shouldAnimate);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
 
   useEffect(() => {
-    if (!show) return;
-    setVisible(true);
-    if (!prefersReducedMotion) {
-      setParticles(
-        Array.from({ length: CONFETTI_COUNT }, (_, i) => ({
-          id: i,
-          x: 50,
-          y: 50,
-          size: randomBetween(5, 10),
-          color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-          tx: randomBetween(-120, 120),
-          ty: randomBetween(-140, -40),
-          rotate: randomBetween(-360, 360),
-          delay: randomBetween(0, 0.15),
-        }))
-      );
+    if (!show) {
+      setBurstActive(false);
+      setAnimFinished(false);
+      return;
     }
-    if (onDone) {
-      const t = setTimeout(onDone, prefersReducedMotion ? 300 : 1800);
-      return () => clearTimeout(t);
+
+    if (!shouldAnimate) {
+      setBurstActive(false);
+      setAnimFinished(true);
+      return;
     }
-  }, [show, prefersReducedMotion, onDone]);
 
-  if (!visible) return null;
+    setBurstActive(true);
+    setAnimFinished(false);
 
-  // SVG path for a checkmark (stroke-dasharray trick for the draw effect)
+    const finishTimer = setTimeout(() => {
+      setBurstActive(false);
+      setAnimFinished(true);
+      if (onDoneRef.current) {
+        onDoneRef.current();
+      }
+    }, 1500);
+
+    return () => clearTimeout(finishTimer);
+  }, [show, shouldAnimate]);
+
+  if (!show) return null;
+
   const checkPath = `M ${size * 0.25} ${size * 0.5} L ${size * 0.44} ${size * 0.68} L ${size * 0.75} ${size * 0.33}`;
+  const isAnimatedClass = shouldAnimate && !animFinished ? ' is-animated' : '';
 
   return (
     <div
-      style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+      data-testid="success-check"
+      data-animated={shouldAnimate && !animFinished ? 'true' : 'false'}
+      style={{
+        position: 'relative',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: size,
+        height: size,
+        flexShrink: 0,
+      }}
       aria-label="Success"
       role="img"
     >
-      {/* Confetti particles */}
-      {!prefersReducedMotion &&
-        particles.map((p) => (
-          <motion.span
-            key={p.id}
-            initial={{ opacity: 1, x: 0, y: 0, rotate: 0, scale: 1 }}
-            animate={{
-              opacity: 0,
-              x: p.tx,
-              y: p.ty,
-              rotate: p.rotate,
-              scale: 0.4,
-            }}
-            transition={{ duration: 0.9, ease: 'easeOut', delay: p.delay }}
-            style={{
-              position: 'absolute',
-              width: p.size,
-              height: p.size,
-              borderRadius: '2px',
-              backgroundColor: p.color,
-              pointerEvents: 'none',
-            }}
-          />
-        ))}
+      {burstActive && (
+        <div className="success-confetti-layer" data-testid="success-confetti" aria-hidden="true">
+          {CONFETTI_PARTICLES.map((p) => (
+            <span
+              key={p.id}
+              className="success-confetti-piece"
+              style={
+                {
+                  width: p.size,
+                  height: p.size,
+                  backgroundColor: p.color,
+                  '--tx': `${p.tx}px`,
+                  '--ty': `${p.ty}px`,
+                  '--rot': `${p.rotate}deg`,
+                  '--delay': `${p.delay}s`,
+                } as React.CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
 
-      {/* Circle + check SVG */}
       <svg
+        className="success-check-svg"
         width={size}
         height={size}
         viewBox={`0 0 ${size} ${size}`}
@@ -202,29 +222,24 @@ export const SuccessAnimation: React.FC<{
         xmlns="http://www.w3.org/2000/svg"
         style={{ position: 'relative', zIndex: 1 }}
       >
-        {/* Background circle */}
-        <motion.circle
+        <circle
+          className={`success-check-circle${isAnimatedClass}`}
           cx={size / 2}
           cy={size / 2}
           r={size / 2 - 4}
           fill="#dcfce7"
           stroke="#16a34a"
           strokeWidth={3}
-          initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.5 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
         />
-        {/* Animated checkmark path */}
-        <motion.path
+        <path
+          className={`success-check-path${isAnimatedClass}`}
           d={checkPath}
+          pathLength={100}
           stroke="#16a34a"
           strokeWidth={Math.max(3, size * 0.055)}
           strokeLinecap="round"
           strokeLinejoin="round"
           fill="none"
-          initial={prefersReducedMotion ? { pathLength: 1 } : { pathLength: 0 }}
-          animate={{ pathLength: 1 }}
-          transition={{ duration: 0.4, ease: 'easeOut', delay: prefersReducedMotion ? 0 : 0.2 }}
         />
       </svg>
     </div>
